@@ -79,6 +79,10 @@ Run `npm run build` and upload `dist/` to any HTTPS static host, such as GitHub 
 5. In **Motion bellows** mode, hold a key and move the phone. Nothing sounds until motion crosses the threshold. Sound swells with intensity and decays smoothly when you stop.
 6. **Free-play** mode skips motion gating: held keys sound at a constant level. Use it for desktop checks or as a control condition in a study.
 
+### Octave shift
+
+The **− Oct +** control next to the mode switches moves every key and chord down or up by an octave, from −2 to +2. On a laptop, use the ↓ / ↑ arrow keys. Chord bass notes go down at most one octave, so they don't turn into rumble.
+
 ### Custom chord buttons (for your song)
 
 Tap **✎ Edit chords** (the last tile in Chords mode) to choose exactly which buttons appear, up to 12:
@@ -96,6 +100,7 @@ Your chord set and key are saved on the device, so they're still there next time
 | `Q W E R T Y U I O P [ ]`, then `A S D F …` | Scale keys (Notes mode) |
 | `1`–`9`, `0`, `-`, `=` | Chord buttons (Chords mode) |
 | `Z` | Drone toggle |
+| `↓` / `↑` | Octave down / up |
 | `Space` (hold) | Pump the bellows (simulator) |
 | `N` / `B` | Switch Notes ↔ Chords / Motion ↔ Free-play |
 | `C` | Calibrate |
@@ -116,7 +121,7 @@ All settings are in **Settings** and are saved to `localStorage`. Defaults live 
 | **Smoothing (low-pass)** | 0.60 | One-pole EMA coefficient. Higher values are steadier but add lag. |
 | **Moving-average window** | 5 samples | Removes single-sample spikes, about 80 ms at 60 Hz. |
 | **Air attack** | 40 ms | How fast the sound swells when motion starts. |
-| **Air release** | 350 ms | How long the sound takes to die away when you hold still ("air stopping"). |
+| **Fade-out time (air release)** | 200 ms | How long the sound takes to die away after you stop moving ("air stopping"). **Lower it for a faster fade**: about 100 ms is snappy, about 800 ms is lush. Smoothing and the moving-average window also add a little lag before the fade starts, so lower them too if it still feels slow. |
 | **Rotation / swing weight** | 0.30 | Adds gyroscope rotation (×1 per 100 °/s) to the signal. Raise it if your players swing or rotate rather than translate. |
 | **Acceleration source** | Calibrated | *Calibrated* subtracts the captured `restAccel` from `accelerationIncludingGravity`. *Linear* uses the browser's own gravity-free `acceleration`, if the device provides it. |
 | **Follow baseline drift** | on, 3 s | Slowly re-centres the calibrated baseline, so holding a new angle goes silent instead of droning forever. Turn it off to make sustained tilt away from the calibrated pose keep the bellows "open". |
@@ -125,7 +130,7 @@ All settings are in **Settings** and are saved to `localStorage`. Defaults live 
 1. Calibrate, then hold the phone in playing position. Note the resting intensity, which is often 0.05–0.3 m/s².
 2. Set the **threshold** a little above your resting level.
 3. Do a gentle bellows stroke and a hard one. Adjust **sensitivity** until gentle gives about 30–50 % air and hard gives about 100 %.
-4. Set **release** to taste: about 0.2 s feels percussive, about 0.8 s feels lush and legato.
+4. Set **Fade-out time** to taste: about 0.1 s feels percussive, about 0.8 s feels lush and legato.
 
 ## Project structure
 

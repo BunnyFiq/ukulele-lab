@@ -40,8 +40,13 @@
           <button type="button" role="radio" data-value="chords">Chords</button>
         </div>
         <div class="segmented" id="bellowsModeSeg" role="radiogroup" aria-label="Bellows mode">
-          <button type="button" role="radio" data-value="motion">Motion bellows</button>
-          <button type="button" role="radio" data-value="free">Free-play</button>
+          <button type="button" role="radio" data-value="motion"><span class="lbl-long">Motion bellows</span><span class="lbl-short">Motion</span></button>
+          <button type="button" role="radio" data-value="free"><span class="lbl-long">Free-play</span><span class="lbl-short">Free</span></button>
+        </div>
+        <div class="octave" role="group" aria-label="Octave shift" title="Octave (↑/↓ keys)">
+          <button type="button" id="octDown" aria-label="Octave down">−</button>
+          <span class="oct-val"><small>Oct</small><b id="octVal">0</b></span>
+          <button type="button" id="octUp" aria-label="Octave up">+</button>
         </div>
       </section>
 

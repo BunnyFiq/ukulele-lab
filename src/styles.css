@@ -378,3 +378,25 @@ legend { font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.08em; 
   .chip .chip-label { display: none; }
   .chip .chip-short { display: inline; }
 }
+
+/* ---------- octave stepper ---------- */
+.lbl-short { display: none; }
+.octave {
+  flex: none; display: flex; align-items: stretch; padding: 3px; gap: 2px;
+  border-radius: 12px; background: var(--surface); border: 1px solid var(--line);
+}
+.octave button {
+  width: 38px; border: 0; border-radius: 9px; background: var(--surface-2); color: var(--text);
+  font-size: 1.25rem; font-weight: 700; line-height: 1; cursor: pointer;
+}
+.octave button:disabled { opacity: 0.35; cursor: default; }
+.octave button:not(:disabled):active { background: var(--red); }
+.oct-val { min-width: 36px; display: flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1.05; }
+.oct-val small { font-size: 0.6rem; color: var(--muted); }
+.oct-val b { font: 700 0.95rem var(--mono); color: var(--gold); }
+@media (max-width: 520px) {
+  .modes { gap: 6px; }
+  .lbl-long { display: none; }
+  .lbl-short { display: inline; }
+  .octave button { width: 34px; }
+}

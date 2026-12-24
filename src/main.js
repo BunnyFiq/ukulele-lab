@@ -65,21 +65,47 @@ function setDrone(on) {
   if (settings.haptics) haptic(on ? [10, 30, 10] : 8);
 }
 
+const OCTAVE_MIN = -2;
+const OCTAVE_MAX = 2;
+
+function setOctave(o) {
+  const next = Math.max(OCTAVE_MIN, Math.min(OCTAVE_MAX, Math.round(o)));
+  if (next === settings.octave) return;
+  settings.octave = next;
+  buildKeys(); // releases held keys first, so nothing gets stuck
+  persist();
+  if (settings.haptics) haptic(8);
+}
+
+function paintOctave() {
+  const o = settings.octave;
+  $('octVal').textContent = o > 0 ? `+${o}` : String(o);
+  $('octDown').disabled = o <= OCTAVE_MIN;
+  $('octUp').disabled = o >= OCTAVE_MAX;
+}
+
+$('octDown').addEventListener('click', () => setOctave(settings.octave - 1));
+$('octUp').addEventListener('click', () => setOctave(settings.octave + 1));
+
 function buildKeys() {
   hintMap.clear();
   const flats = useFlats(settings.key, settings.scale);
   let items;
   if (settings.playMode === 'notes') {
     if (droneOn) setDrone(false);
-    items = buildScale(settings.key, settings.scale).map(({ midi, degree, accidental }, i) => ({
-      id: `n${midi}`,
-      label: pcName(midi, flats),
-      sub: noteName(midi, flats),
-      aria: noteName(midi, flats),
-      className: [degree === 0 ? 'tonic' : '', accidental ? 'accidental' : ''].join(' '),
-      hint: NOTE_HINTS[i],
-      notes: [midi],
-    }));
+    const shift = 12 * settings.octave;
+    items = buildScale(settings.key, settings.scale).map(({ midi: base, degree, accidental }, i) => {
+      const midi = base + shift;
+      return {
+        id: `n${midi}`,
+        label: pcName(midi, flats),
+        sub: noteName(midi, flats),
+        aria: noteName(midi, flats),
+        className: [degree === 0 ? 'tonic' : '', accidental ? 'accidental' : ''].join(' '),
+        hint: NOTE_HINTS[i],
+        notes: [midi],
+      };
+    });
     keyboard.render(items, items.length > 13 ? 'notes many' : 'notes');
   } else {
     const custom = settings.chordSource === 'custom';
@@ -93,7 +119,7 @@ function buildKeys() {
         aria: `${c.name} chord`,
         className: `chord q-${c.quality}`,
         hint: CHORD_HINTS[i],
-        notes: c.notes,
+        notes: c.notes.map((n, j) => n + 12 * (j === 0 ? Math.max(-1, settings.octave) : settings.octave)),
       };
     });
     const flats = useFlats(settings.key, settings.scale);
@@ -122,6 +148,7 @@ function buildKeys() {
   }
   items.forEach((it) => it.hint && hintMap.set(it.hint, it.id));
   $('keyBtnLabel').textContent = keyName(settings.key, settings.scale);
+  paintOctave();
 }
 
 // ---------------------------------------------------------------- modes ----------
@@ -178,10 +205,10 @@ const SCHEMA = [
     items: [
       { key: 'threshold', type: 'range', label: 'Movement threshold', min: 0, max: 4, step: 0.05, fmt: (v) => `${v.toFixed(2)} m/s²`, help: 'Smoothed motion below this is treated as “still” → no air. Raise it if the phone plays while resting.' },
       { key: 'sensitivity', type: 'range', label: 'Acceleration sensitivity', min: 0.2, max: 4, step: 0.05, fmt: (v) => `${v.toFixed(2)}×`, help: 'How quickly loudness rises above the threshold. 1× = full volume at threshold + 5 m/s².' },
-      { key: 'smoothing', type: 'range', label: 'Smoothing (low-pass)', min: 0, max: 0.95, step: 0.01, fmt: (v) => v.toFixed(2), help: 'Higher = steadier but laggier response.' },
+      { key: 'smoothing', type: 'range', label: 'Smoothing (low-pass)', min: 0, max: 0.95, step: 0.01, fmt: (v) => v.toFixed(2), help: 'Higher = steadier but laggier. Also slows the fade: lower it (and the window) for a faster stop.' },
       { key: 'window', type: 'range', label: 'Moving-average window', min: 1, max: 20, step: 1, fmt: (v) => `${v} samples` },
       { key: 'attack', type: 'range', label: 'Air attack', min: 0.005, max: 0.3, step: 0.005, fmt: (v) => `${Math.round(v * 1000)} ms`, help: 'How fast the sound swells when you start moving.' },
-      { key: 'release', type: 'range', label: 'Air release', min: 0.05, max: 2, step: 0.05, fmt: (v) => `${Math.round(v * 1000)} ms`, help: 'How long the sound takes to die away when you hold still.' },
+      { key: 'release', type: 'range', label: 'Fade-out time (air release)', min: 0.02, max: 2, step: 0.01, fmt: (v) => `${Math.round(v * 1000)} ms`, help: 'How long the sound takes to die away after you stop moving. Lower = faster fade. ~100 ms is snappy, ~800 ms is lush.' },
       { key: 'rotationWeight', type: 'range', label: 'Rotation / swing weight', min: 0, max: 2, step: 0.05, fmt: (v) => v.toFixed(2), help: 'Adds gyroscope rotation (per 100 °/s) to the motion signal.' },
       { key: 'motionSource', type: 'select', label: 'Acceleration source', options: [['calibrated', 'Calibrated (raw − restAccel)'], ['linear', 'Browser linear (gravity removed)']] },
       { key: 'driftFollow', type: 'toggle', label: 'Follow baseline drift', help: 'Slowly re-centres the calibrated baseline so a new resting angle becomes silent.' },
@@ -485,6 +512,10 @@ window.addEventListener('keydown', (e) => {
   }
   if (e.repeat) return;
   if (k === 'm') return toggleMute();
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    e.preventDefault();
+    return setOctave(settings.octave + (e.key === 'ArrowUp' ? 1 : -1));
+  }
   if (k === 'c') return runCalibration();
   if (k === 'n') return document.querySelector(`#playModeSeg [data-value="${settings.playMode === 'notes' ? 'chords' : 'notes'}"]`).click();
   if (k === 'b') return document.querySelector(`#bellowsModeSeg [data-value="${settings.bellowsMode === 'motion' ? 'free' : 'motion'}"]`).click();

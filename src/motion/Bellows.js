@@ -19,7 +19,8 @@ export class Bellows {
     const s = settings;
     this.drive =
       s.bellowsMode === 'free' ? s.freeLevel : clamp(((intensity - s.threshold) * s.sensitivity) / FULL_SCALE);
-    const tau = Math.max(0.005, this.drive > this.env ? s.attack : s.release);
+    // `release` is the real fade-out time (to ~5 %), i.e. three time-constants of the exponential decay.
+    const tau = Math.max(0.005, this.drive > this.env ? s.attack : s.release / 3);
     this.env += (this.drive - this.env) * (1 - Math.exp(-dt / tau));
     if (this.env < 1e-4) this.env = 0;
     return this.env;

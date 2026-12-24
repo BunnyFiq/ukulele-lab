@@ -8,6 +8,7 @@ export const DEFAULTS = {
   bellowsMode: 'motion', // 'motion' (primary, sensor-gated) | 'free' (continuous, for desktop tests)
   // music
   key: 'C', // any of KEY_IDS in audio/music.js
+  octave: 0, // −2 … +2, shifts every key and chord
   scale: 'major',
   register: 'musette',
   chordSource: 'key', // 'key' (diatonic chords of the key) | 'custom'
@@ -24,7 +25,7 @@ export const DEFAULTS = {
   smoothing: 0.6, // low-pass coefficient 0..0.95
   window: 5, // moving-average samples
   attack: 0.04, // s – how fast sound swells
-  release: 0.35, // s – how fast sound dies when you stop moving
+  release: 0.2, // s – fade-out time: how fast sound dies when you stop moving
   rotationWeight: 0.3, // how much swinging/rotation counts (per 100 °/s)
   motionSource: 'calibrated', // 'calibrated' (accIncludingGravity − restAccel) | 'linear' (browser gravity-free accel)
   driftFollow: true, // slowly re-centre the baseline so a new resting pose goes silent
@@ -36,6 +37,7 @@ export const DEFAULTS = {
 export function loadSettings() {
   try {
     const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}');
+    if (saved.release === 0.35) delete saved.release; // old default -> new, faster default
     const s = { ...DEFAULTS, ...saved };
     if (!Array.isArray(s.customChords)) s.customChords = [];
     return s;
