@@ -1,15 +1,15 @@
 # Ukulele Lab
 
-A phone ukulele. Touch a chord, then flick the phone to strum it.
+A phone ukulele. Hold a chord and shake the phone to strum it.
 
 Based on [Accordion Lab](https://github.com/admamrdn/accordion-lab) by admamrdn. The key picker, chord editor, settings sheet, multi-touch grid and overall layout come from that project. The sound engine, chord shapes, strum detection and string pad are new.
 
 ## How to play
 
 1. Open the page on a phone and tap **Start** (iPhone: tap **Allow** for motion).
-2. Touch a chord. It stays selected, so you don't have to hold it.
+2. Hold a chord button. In Shake mode nothing strums unless a chord is held.
 3. Strum in any of these ways:
-   - **Shake:** flick the phone. Harder is louder and brighter. Steady strumming alternates down and up.
+   - **Shake:** shake the phone while holding the chord. Harder is louder and brighter. Steady strumming alternates down and up.
    - **Tap:** touching a chord strums it straight away.
    - **Strings:** swipe across the four strings, or tap one to pluck it. Works in both modes.
 4. **Notes** plucks single notes of the chosen key and scale, for melodies.
@@ -22,7 +22,7 @@ Based on [Accordion Lab](https://github.com/admamrdn/accordion-lab) by admamrdn.
 
 | Key | Action |
 |---|---|
-| `1`-`9`, `0`, `-`, `=` | Choose a chord |
+| `1`-`9`, `0`, `-`, `=` | Chord (hold it in Shake mode) |
 | `Q W E R T Y ...` | Notes |
 | `Space` / `Shift+Space` | Strum down / up |
 | `Up` / `Down` | Capo |

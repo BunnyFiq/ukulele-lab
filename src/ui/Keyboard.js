@@ -72,8 +72,9 @@ export class Keyboard {
       const prev = this.pointers.get(e.pointerId);
       let id = this._idAt(e.clientX, e.clientY);
       if (id && (this.items.get(id)?.toggle || this.items.get(id)?.action)) id = null;
-      if (id === prev) return;
-      if (id) this.press(id); // press new before releasing old -> no gap in sound
+      // Shaking can nudge a finger into the gap between keys: keep the last key held.
+      if (!id || id === prev) return;
+      this.press(id); // press new before releasing old -> no gap in sound
       if (prev) this.release(prev);
       this.pointers.set(e.pointerId, id);
     });

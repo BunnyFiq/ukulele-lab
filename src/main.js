@@ -37,19 +37,20 @@ const buzz = (p) => settings.haptics && haptic(p);
 // ---------------------------------------------------------------- playing --------
 
 function strum(velocity = 0.75, direction = 'down') {
-  if (!started) return;
+  if (!started) return false;
   if (settings.playMode === 'chords') {
-    if (!current) return;
+    if (!current) return false; // Shake mode: no chord is being held
     engine.strum(current.notes, velocity, direction);
     for (let i = 0; i < 4; i++) pad.flash(i, velocity);
   } else {
     // Notes mode: a flick plucks the held notes again.
     const held = keyboard.heldItems();
-    if (!held.length) return;
+    if (!held.length) return false;
     held.forEach((it) => engine.pluck(it.id, it.notes[0], velocity));
   }
   meter = velocity;
   lastStrum = `${direction === 'down' ? '↓' : '↑'} ${Math.round(velocity * 100)}%`;
+  return true;
 }
 
 const pad = new StrumPad($('strumPad'), (string, velocity, delay) => {
@@ -60,8 +61,7 @@ const pad = new StrumPad($('strumPad'), (string, velocity, delay) => {
 });
 
 const detector = new StrumDetector(settings, (velocity, direction) => {
-  strum(velocity, direction);
-  buzz(6);
+  if (strum(velocity, direction)) buzz(6);
 });
 const dialogOpen = () => !!document.querySelector('dialog[open]');
 motion.onSample = (level, now) => {
@@ -81,17 +81,23 @@ const keyboard = new Keyboard($('keys'), {
       engine.pluck(item.id, item.notes[0], 0.75);
       meter = 0.75;
     } else {
-      selectChord(item.id);
+      updateChord(item.id);
       if (settings.strumMode === 'tap') strum(0.75, 'down');
     }
     buzz(8);
   },
-  onRelease() {}, // strings keep ringing
+  onRelease() {
+    // Strings keep ringing, but in Shake mode the next strum needs a held chord.
+    if (settings.playMode === 'chords') updateChord();
+  },
 });
 
-function selectChord(id) {
-  current = chords.find((c) => c.id === id) ?? chords[0] ?? null;
-  keyboard.select(current?.id);
+/** Shake mode: the chord is whichever one is held (newest finger wins). Tap mode: the last one touched. */
+function updateChord(id) {
+  const find = (x) => chords.find((c) => c.id === x);
+  if (settings.strumMode === 'shake') current = find(keyboard.heldItems().at(-1)?.id) ?? null;
+  else current = find(id) ?? (chords.includes(current) ? current : chords[0]) ?? null;
+  keyboard.select(settings.strumMode === 'tap' ? current?.id : null);
   const flats = useFlats(settings.key, settings.scale);
   pad.setNotes(current ? current.notes.map((n) => noteName(n, flats)) : []);
 }
@@ -128,7 +134,7 @@ function buildKeys() {
       hint: CHORD_HINTS[i],
     }));
     keyboard.render(items, items.length > 9 ? 'chords many' : 'chords');
-    selectChord(chords[Math.max(0, at)]?.id);
+    updateChord(chords[Math.max(0, at)]?.id);
   }
   items.forEach((it) => it.hint && hintMap.set(it.hint, it.id));
   $('keyBtnLabel').textContent = keyName(settings.key, settings.scale);
@@ -184,7 +190,10 @@ const paintPlayMode = setupSegmented($('playModeSeg'), 'playMode', () => {
   buildKeys();
   updateStatus();
 });
-const paintStrumMode = setupSegmented($('strumModeSeg'), 'strumMode', updateStatus);
+const paintStrumMode = setupSegmented($('strumModeSeg'), 'strumMode', () => {
+  if (settings.playMode === 'chords') updateChord();
+  updateStatus();
+});
 
 // ---------------------------------------------------------------- settings -------
 
@@ -366,9 +375,9 @@ function updateStatus() {
   let msg;
   if (!started) msg = 'Tap Start to begin.';
   else if (!notes && !chords.length) msg = 'No chords yet. Tap Edit chords to add some.';
-  else if (shake && !motion.active) msg = `${SENSOR_HINTS[motion.permission] ?? motion.message} ${notes ? 'Tapping notes still works.' : 'Swipe the strings, or switch to Tap.'}`;
+  else if (shake && !motion.active) msg = `${SENSOR_HINTS[motion.permission] ?? motion.message} ${notes ? 'Tapping notes still works.' : 'Hold a chord and swipe the strings, or switch to Tap.'}`;
   else if (notes) msg = shake ? 'Tap notes to pluck them. Hold and flick to repeat.' : 'Tap notes to pluck them.';
-  else msg = shake ? 'Touch a chord, then flick the phone or swipe the strings.' : 'Touch a chord to strum it, or swipe the strings.';
+  else msg = shake ? 'Hold a chord and shake the phone to strum. Let go to stop strumming.' : 'Touch a chord to strum it, or swipe the strings.';
   $('statusLine').textContent = msg;
 }
 motion.onChange = updateStatus;
