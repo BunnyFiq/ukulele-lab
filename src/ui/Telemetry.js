@@ -73,6 +73,6 @@ export class Telemetry {
       g.stroke();
     };
     line(0, 'rgba(90,168,240,.95)', 1.5);
-    line(1, 'rgba(214,61,53,1)', 2);
+    line(1, 'rgba(217,119,43,1)', 2);
   }
 }

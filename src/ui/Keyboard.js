@@ -31,6 +31,7 @@ export class Keyboard {
       el.setAttribute('aria-label', item.aria || item.label);
       if (item.toggle) el.setAttribute('aria-pressed', 'false');
       el.innerHTML =
+        (item.art || '') +
         `<span class="key-label">${item.label}</span>` +
         (item.sub ? `<span class="key-sub">${item.sub}</span>` : '') +
         (item.hint ? `<kbd class="key-hint">${item.hint}</kbd>` : '');
@@ -122,11 +123,13 @@ export class Keyboard {
     this.pointers.clear();
   }
 
-  setToggle(id, on) {
-    const el = this.els.get(id);
-    if (!el) return;
-    el.classList.toggle('on', on);
-    el.setAttribute('aria-pressed', String(on));
+  /** Mark one key as the chosen chord. */
+  select(id) {
+    for (const [key, el] of this.els) el.classList.toggle('selected', key === id);
+  }
+
+  heldItems() {
+    return [...this.counts.keys()].map((id) => this.items.get(id)).filter(Boolean);
   }
 
   activeLabels() {

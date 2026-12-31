@@ -81,7 +81,7 @@ const MAJOR_DEGREES = [
   { offset: 4, quality: 'min', roman: 'iii' },
   { offset: 7, quality: 'dom7', roman: 'V7' },
 ];
-// Minor keys use the major V (harmonic minor), as most folk / accordion music does.
+// Minor keys use the major V (harmonic minor), as most folk and pop music does.
 const MINOR_DEGREES = [
   { offset: 0, quality: 'min', roman: 'i' },
   { offset: 7, quality: 'maj', roman: 'V' },
@@ -100,33 +100,9 @@ export function keyChords(keyId, scaleId) {
   return degrees.map((d) => ({ root: mod12(pc + d.offset), quality: d.quality, roman: d.roman, flats }));
 }
 
-/** Bass note in a low but not muddy range (E2–D♯3), Stradella-style. */
-const bassFor = (pc) => 36 + mod12(pc) + (mod12(pc) < 4 ? 12 : 0);
-
 export function chordName({ root, quality, bass = null, flats = false }) {
   const q = QUALITIES[quality] ?? QUALITIES.maj;
   return pcName(root, flats) + q.suffix + (bass != null && bass !== root ? `/${pcName(bass, flats)}` : '');
-}
-
-/** Turns a chord spec into a playable button: bass note + close-voiced chord in C4–B4. */
-export function makeChord(spec, index = 0) {
-  const q = QUALITIES[spec.quality] ?? QUALITIES.maj;
-  const r = mod12(spec.root);
-  const upper = [...new Set(q.intervals.map((i) => 60 + mod12(r + i)))].sort((a, b) => a - b);
-  return {
-    id: `chord-${index}-${r}-${spec.quality}-${spec.bass ?? ''}`,
-    name: chordName(spec),
-    quality: spec.quality,
-    roman: spec.roman ?? '',
-    tones: q.intervals.map((i) => pcName(r + i, spec.flats)).join(' '),
-    notes: [bassFor(spec.bass ?? r), ...upper],
-  };
-}
-
-/** Root + fifth bass drone for the current key. */
-export function buildDrone(keyId) {
-  const root = bassFor(keyPc(keyId));
-  return [root, root + 7];
 }
 
 // ---- Chord-name parsing: "C", "F#m", "Bb7", "Ebmaj7", "Bdim", "Gsus4", "C/G" ----

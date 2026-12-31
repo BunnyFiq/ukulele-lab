@@ -6,16 +6,16 @@
     <meta name="theme-color" content="#16100d" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="mobile-web-app-capable" content="yes" />
-    <meta name="description" content="Play a synthesized accordion with your phone: touch keys for pitch, motion sensors for the bellows." />
+    <meta name="description" content="Play a synthesized ukulele with your phone: touch to choose chords, flick the phone to strum." />
     <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
-    <title>Accordion Lab — multimodal bellows simulator</title>
+    <title>Ukulele Lab — shake-to-strum ukulele</title>
   </head>
   <body>
     <div id="app">
       <header class="topbar">
         <div class="brand">
           <img src="./favicon.svg" alt="" width="28" height="28" />
-          <h1>Accordion Lab</h1>
+          <h1>Ukulele Lab</h1>
         </div>
         <button class="key-btn" id="keyBtn" type="button" title="Change key and scale">
           <span id="keyBtnLabel">C major</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10l5 5 5-5" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" /></svg>
@@ -23,9 +23,6 @@
         <div class="chips">
           <button class="chip" id="sensorChip" data-state="idle" type="button" title="Sensor permission state">
             <span class="dot"></span><span class="chip-label">Sensors off</span><span class="chip-short">Off</span>
-          </button>
-          <button class="chip" id="calibChip" data-state="uncalibrated" type="button" title="Tap to calibrate">
-            <span class="dot"></span><span class="chip-label">Uncalibrated</span><span class="chip-short">Not cal.</span>
           </button>
         </div>
         <button class="icon-btn" id="muteBtn" type="button" aria-pressed="false" aria-label="Mute" title="Mute (M)">
@@ -36,57 +33,49 @@
 
       <section class="modes" aria-label="Modes">
         <div class="segmented" id="playModeSeg" role="radiogroup" aria-label="Play mode">
-          <button type="button" role="radio" data-value="notes">Notes</button>
           <button type="button" role="radio" data-value="chords">Chords</button>
+          <button type="button" role="radio" data-value="notes">Notes</button>
         </div>
-        <div class="segmented" id="bellowsModeSeg" role="radiogroup" aria-label="Bellows mode">
-          <button type="button" role="radio" data-value="motion"><span class="lbl-long">Motion bellows</span><span class="lbl-short">Motion</span></button>
-          <button type="button" role="radio" data-value="free"><span class="lbl-long">Free-play</span><span class="lbl-short">Free</span></button>
+        <div class="segmented" id="strumModeSeg" role="radiogroup" aria-label="Strum mode">
+          <button type="button" role="radio" data-value="shake">Shake</button>
+          <button type="button" role="radio" data-value="tap">Tap</button>
         </div>
-        <div class="octave" role="group" aria-label="Octave shift" title="Octave (↑/↓ keys)">
-          <button type="button" id="octDown" aria-label="Octave down">−</button>
-          <span class="oct-val"><small>Oct</small><b id="octVal">0</b></span>
-          <button type="button" id="octUp" aria-label="Octave up">+</button>
+        <div class="octave" role="group" aria-label="Capo" title="Capo (↑/↓ keys)">
+          <button type="button" id="capoDown" aria-label="Capo down">−</button>
+          <span class="oct-val"><small>Capo</small><b id="capoVal">0</b></span>
+          <button type="button" id="capoUp" aria-label="Capo up">+</button>
         </div>
       </section>
 
       <aside class="sidebar">
-        <section class="meter" aria-label="Bellows meter">
+        <section class="meter" aria-label="Strum meter">
           <div class="meter-row">
-            <span class="meter-label">Motion</span>
-            <div class="track" id="motionTrack"><div class="fill motion" id="motionFill"></div><div class="tick" id="thresholdTick" title="Movement threshold"></div></div>
+            <span class="meter-label">Shake</span>
+            <div class="track" id="motionTrack"><div class="fill motion" id="motionFill"></div><div class="tick" id="thresholdTick" title="Strum trigger"></div></div>
             <span class="meter-val" id="motionVal">0.00</span>
           </div>
           <div class="meter-row">
-            <span class="meter-label">Air</span>
-            <div class="track bellows-track"><div class="fill bellows" id="airFill"></div></div>
-            <span class="meter-val" id="airVal">0%</span>
+            <span class="meter-label">Strum</span>
+            <div class="track strum-track"><div class="fill strum" id="strumFill"></div></div>
+            <span class="meter-val" id="strumVal">–</span>
           </div>
           <p class="status-line" id="statusLine">Tap Start to begin.</p>
         </section>
 
-        <section class="sim" id="simPanel" hidden aria-label="Bellows simulator">
-          <div class="sim-head">
-            <strong>Bellows simulator</strong>
-            <span class="hint">Drag the pad, hold <kbd>Space</kbd>, or set the slider</span>
-          </div>
-          <div class="drag-pad" id="dragPad"><span>⇆ drag back &amp; forth to pump</span><div class="pad-glow" id="padGlow"></div></div>
-          <label class="sim-slider"><span>Bellows intensity</span><input type="range" id="simSlider" min="0" max="1" step="0.01" value="0" /></label>
-        </section>
-
         <details class="telemetry" id="telemetry">
           <summary>Debug telemetry</summary>
-          <div class="legend"><span class="lg-int">intensity</span><span class="lg-thr">threshold</span><span class="lg-gain">gain</span></div>
+          <div class="legend"><span class="lg-int">shake</span><span class="lg-thr">trigger</span><span class="lg-gain">strum</span></div>
           <canvas id="spark"></canvas>
           <dl class="tele-grid" id="teleGrid"></dl>
         </details>
       </aside>
 
-      <main class="keys notes" id="keys" aria-label="Accordion keys"></main>
+      <main class="keys chords" id="keys" aria-label="Chords and notes"></main>
+
+      <section class="strum-pad" id="strumPad" aria-label="Strings: swipe across to strum"></section>
 
       <footer class="actionbar">
-        <button class="btn primary" id="calibBtn" type="button">Calibrate</button>
-        <button class="btn" id="simToggle" type="button" aria-pressed="false">Simulator</button>
+        <button class="btn" id="editBtn" type="button">Edit chords</button>
         <button class="btn" id="settingsBtn" type="button">Settings</button>
       </footer>
     </div>
@@ -134,14 +123,14 @@
 
           <h3 class="sub-h">Your buttons <span class="count-tag" id="chordCount"></span></h3>
           <ul class="chord-list" id="chordList"></ul>
-          <p class="set-help">‹ moves a chord left, × removes it. Any edit switches to “My chords”.</p>
+          <p class="set-help">‹ moves a chord left, × removes it. Any edit switches to “My chords”. Up to 12.</p>
 
           <h3 class="sub-h">Type your song's chords</h3>
           <div class="text-row">
             <input type="text" id="chordText" placeholder="e.g. C G Am F" autocomplete="off" autocapitalize="characters" spellcheck="false" />
             <button class="btn small primary" type="button" id="chordTextSet">Set</button>
           </div>
-          <p class="set-help" id="chordTextMsg">Separate with spaces or commas. Understands C, F#m, Bb7, Ebmaj7, Am7, Bdim, Gsus4, Caug, C/G.</p>
+          <p class="set-help" id="chordTextMsg">Separate with spaces or commas. Understands C, F#m, Bb7, Ebmaj7, Am7, Bdim, Gsus4, Caug, C/G (the bass note after / isn't played).</p>
 
           <h3 class="sub-h">Or add one at a time</h3>
           <div class="pick-grid roots" id="chordRoots"></div>
@@ -159,24 +148,10 @@
     <div class="overlay" id="startOverlay">
       <div class="card">
         <img src="./favicon.svg" alt="" width="64" height="64" />
-        <h2>Accordion Lab</h2>
-        <p>Hold keys with your thumbs and <strong>move the phone like bellows</strong>. The harder you push and pull, the louder it plays.</p>
+        <h2>Ukulele Lab</h2>
+        <p>Touch a chord, then <strong>flick the phone</strong> to strum it. The harder you flick, the louder it plays.</p>
         <button class="btn primary big" id="startBtn" type="button">Start — enable sound &amp; motion</button>
-        <p class="fine" id="startNote">On iPhone you'll be asked to allow motion access. On a laptop, use the built-in bellows simulator.</p>
-      </div>
-    </div>
-
-    <div class="overlay" id="calibOverlay" hidden>
-      <div class="card calib-card">
-        <div class="phone-ill" aria-hidden="true"><div class="phone"></div></div>
-        <h2 id="calibTitle">Calibrate</h2>
-        <p id="calibText">Hold the phone in your starting accordion position.</p>
-        <div class="count" id="calibCount">3</div>
-        <div class="progress"><div id="calibProgress"></div></div>
-        <div class="row">
-          <button class="btn ghost" type="button" id="calibCancel">Cancel</button>
-          <button class="btn primary" type="button" id="calibRetry" hidden>Try again</button>
-        </div>
+        <p class="fine" id="startNote">On iPhone you'll be asked to allow motion access. On a laptop, swipe the strings or press Space.</p>
       </div>
     </div>
 

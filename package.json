@@ -1,14 +1,15 @@
 {
-  "name": "accordion-lab",
+  "name": "ukulele-lab",
   "version": "1.0.0",
-  "description": "Mobile-first multimodal accordion simulator: touch keys + motion-sensor bellows + Web Audio synthesis.",
+  "description": "Mobile-first ukulele: touch chords + shake-to-strum motion sensing + Web Audio string synthesis.",
   "private": true,
   "type": "module",
   "scripts": {
     "dev": "vite",
     "dev:http": "vite --mode http",
     "build": "vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test": "node --test"
   },
   "devDependencies": {
     "@vitejs/plugin-basic-ssl": "^2.3.0",

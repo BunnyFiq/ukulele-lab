@@ -1,12 +1,14 @@
-// App wiring: connects touch UI, motion controller, bellows model and audio engine.
+// App wiring: connects touch UI, motion sensing, strum detection and the audio engine.
 
 import './styles.css';
-import { AccordionEngine, REGISTERS } from './audio/AccordionEngine.js';
-import { KEY_IDS, SCALES, buildScale, keyChords, makeChord, buildDrone, keyLabel, keyName, keyPc, pcName, noteName, useFlats } from './audio/music.js';
+import { UkuleleEngine } from './audio/UkuleleEngine.js';
+import { chordDiagram, makeUkeChord } from './audio/chords.js';
+import { KEY_IDS, SCALES, buildScale, keyChords, keyLabel, keyName, noteName, pcName, useFlats } from './audio/music.js';
 import { MotionController, PERM } from './motion/MotionController.js';
-import { Bellows, fullIntensity } from './motion/Bellows.js';
+import { StrumDetector, fullLevel } from './motion/StrumDetector.js';
 import { clamp } from './motion/filters.js';
 import { Keyboard } from './ui/Keyboard.js';
+import { StrumPad } from './ui/StrumPad.js';
 import { Telemetry } from './ui/Telemetry.js';
 import { SettingsPanel } from './ui/SettingsPanel.js';
 import { ChordEditor } from './ui/ChordEditor.js';
@@ -15,141 +17,144 @@ import { haptic, hapticsSupported } from './ui/haptics.js';
 import { DEFAULTS, loadSettings, saveSettings } from './settings.js';
 
 const $ = (id) => document.getElementById(id);
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const settings = loadSettings();
-const engine = new AccordionEngine(settings);
+const engine = new UkuleleEngine(settings);
 const motion = new MotionController(settings);
-const bellows = new Bellows();
-const sim = { slider: 0, drag: 0, space: false, shown: false };
 let started = false;
-let droneOn = false;
-let droneNotes = [];
+let chords = []; // chord buttons on screen
+let current = null; // the chord being fretted
+let meter = 0; // last strum strength, fades for the display
+let lastStrum = '–';
 let saveTimer = 0;
 
 const persist = () => {
   clearTimeout(saveTimer);
   saveTimer = setTimeout(() => saveSettings(settings), 250);
 };
+const buzz = (p) => settings.haptics && haptic(p);
+
+// ---------------------------------------------------------------- playing --------
+
+function strum(velocity = 0.75, direction = 'down') {
+  if (!started) return;
+  if (settings.playMode === 'chords') {
+    if (!current) return;
+    engine.strum(current.notes, velocity, direction);
+    for (let i = 0; i < 4; i++) pad.flash(i, velocity);
+  } else {
+    // Notes mode: a flick plucks the held notes again.
+    const held = keyboard.heldItems();
+    if (!held.length) return;
+    held.forEach((it) => engine.pluck(it.id, it.notes[0], velocity));
+  }
+  meter = velocity;
+  lastStrum = `${direction === 'down' ? '↓' : '↑'} ${Math.round(velocity * 100)}%`;
+}
+
+const pad = new StrumPad($('strumPad'), (string, velocity, delay) => {
+  if (!started || !current) return;
+  engine.pluck(string, current.notes[string], velocity, delay);
+  meter = Math.max(meter, velocity);
+  buzz(5);
+});
+
+const detector = new StrumDetector(settings, (velocity, direction) => {
+  strum(velocity, direction);
+  buzz(6);
+});
+const dialogOpen = () => !!document.querySelector('dialog[open]');
+motion.onSample = (level, now) => {
+  if (started && settings.strumMode === 'shake' && !dialogOpen()) detector.push(level, now);
+};
 
 // ---------------------------------------------------------------- keys -----------
 
+const CAPO_MAX = 7;
 const NOTE_HINTS = [..."qwertyuiop[]asdfghjkl;'"];
 const CHORD_HINTS = [...'1234567890-='];
-const DRONE_HINT = 'z';
 const hintMap = new Map(); // keyboard key -> item id
 
 const keyboard = new Keyboard($('keys'), {
   onPress(item) {
-    item.notes.forEach((n) => engine.noteOn(n));
-    if (settings.haptics) haptic(8);
+    if (settings.playMode === 'notes') {
+      engine.pluck(item.id, item.notes[0], 0.75);
+      meter = 0.75;
+    } else {
+      selectChord(item.id);
+      if (settings.strumMode === 'tap') strum(0.75, 'down');
+    }
+    buzz(8);
   },
-  onRelease(item) {
-    item.notes.forEach((n) => engine.noteOff(n));
-  },
-  onToggle(item) {
-    if (item.id === 'drone') setDrone(!droneOn);
-    if (item.action === 'edit-chords') chordEditor.open();
-  },
+  onRelease() {}, // strings keep ringing
 });
 
-function setDrone(on) {
-  droneNotes.forEach((n) => engine.noteOff(n));
-  droneNotes = [];
-  droneOn = on;
-  if (on) {
-    droneNotes = buildDrone(settings.key);
-    droneNotes.forEach((n) => engine.noteOn(n));
-  }
-  keyboard.setToggle('drone', on);
-  if (settings.haptics) haptic(on ? [10, 30, 10] : 8);
+function selectChord(id) {
+  current = chords.find((c) => c.id === id) ?? chords[0] ?? null;
+  keyboard.select(current?.id);
+  const flats = useFlats(settings.key, settings.scale);
+  pad.setNotes(current ? current.notes.map((n) => noteName(n, flats)) : []);
 }
-
-const OCTAVE_MIN = -2;
-const OCTAVE_MAX = 2;
-
-function setOctave(o) {
-  const next = Math.max(OCTAVE_MIN, Math.min(OCTAVE_MAX, Math.round(o)));
-  if (next === settings.octave) return;
-  settings.octave = next;
-  buildKeys(); // releases held keys first, so nothing gets stuck
-  persist();
-  if (settings.haptics) haptic(8);
-}
-
-function paintOctave() {
-  const o = settings.octave;
-  $('octVal').textContent = o > 0 ? `+${o}` : String(o);
-  $('octDown').disabled = o <= OCTAVE_MIN;
-  $('octUp').disabled = o >= OCTAVE_MAX;
-}
-
-$('octDown').addEventListener('click', () => setOctave(settings.octave - 1));
-$('octUp').addEventListener('click', () => setOctave(settings.octave + 1));
 
 function buildKeys() {
   hintMap.clear();
   const flats = useFlats(settings.key, settings.scale);
+  const notesMode = settings.playMode === 'notes';
+  $('strumPad').hidden = notesMode;
+  $('editBtn').hidden = notesMode;
   let items;
-  if (settings.playMode === 'notes') {
-    if (droneOn) setDrone(false);
-    const shift = 12 * settings.octave;
-    items = buildScale(settings.key, settings.scale).map(({ midi: base, degree, accidental }, i) => {
-      const midi = base + shift;
-      return {
-        id: `n${midi}`,
-        label: pcName(midi, flats),
-        sub: noteName(midi, flats),
-        aria: noteName(midi, flats),
-        className: [degree === 0 ? 'tonic' : '', accidental ? 'accidental' : ''].join(' '),
-        hint: NOTE_HINTS[i],
-        notes: [midi],
-      };
-    });
+  if (notesMode) {
+    items = buildScale(settings.key, settings.scale).map(({ midi, degree, accidental }, i) => ({
+      id: `n${i}`,
+      label: pcName(midi, flats),
+      sub: noteName(midi + settings.capo, flats),
+      aria: noteName(midi, flats),
+      className: [degree === 0 ? 'tonic' : '', accidental ? 'accidental' : ''].join(' '),
+      hint: NOTE_HINTS[i],
+      notes: [midi + settings.capo],
+    }));
     keyboard.render(items, items.length > 13 ? 'notes many' : 'notes');
   } else {
     const custom = settings.chordSource === 'custom';
     const specs = custom ? settings.customChords : keyChords(settings.key, settings.scale);
-    items = specs.map((spec, i) => {
-      const c = makeChord(spec, i);
-      return {
-        id: c.id,
-        label: c.name,
-        sub: custom ? c.tones : c.roman,
-        aria: `${c.name} chord`,
-        className: `chord q-${c.quality}`,
-        hint: CHORD_HINTS[i],
-        notes: c.notes.map((n, j) => n + 12 * (j === 0 ? Math.max(-1, settings.octave) : settings.octave)),
-      };
-    });
-    const flats = useFlats(settings.key, settings.scale);
-    items.push({
-      id: 'drone',
-      label: 'Drone',
-      sub: `${pcName(keyPc(settings.key), flats)} bass + 5th`,
-      className: 'drone',
-      hint: DRONE_HINT,
-      toggle: true,
-      aria: 'Bass drone toggle',
-    });
-    items.push({
-      id: 'edit',
-      label: 'Edit chords',
-      sub: custom ? 'my chords' : `${keyName(settings.key, settings.scale)} chords`,
-      className: 'edit',
-      action: 'edit-chords',
-      aria: 'Edit chord buttons',
-    });
-    keyboard.render(items, items.length > 8 ? 'chords many' : 'chords');
-    if (droneOn) {
-      setDrone(true); // re-voice for a new key
-    }
-    keyboard.setToggle('drone', droneOn);
+    const at = chords.indexOf(current);
+    chords = specs.map((spec, i) => makeUkeChord(spec, i, settings));
+    items = chords.map((c, i) => ({
+      id: c.id,
+      label: c.name,
+      art: chordDiagram(c.frets),
+      aria: `${c.name} chord, frets ${c.frets.join(' ')}`,
+      className: `chord q-${c.quality}`,
+      hint: CHORD_HINTS[i],
+    }));
+    keyboard.render(items, items.length > 9 ? 'chords many' : 'chords');
+    selectChord(chords[Math.max(0, at)]?.id);
   }
   items.forEach((it) => it.hint && hintMap.set(it.hint, it.id));
   $('keyBtnLabel').textContent = keyName(settings.key, settings.scale);
-  paintOctave();
+  $('capoVal').textContent = settings.capo;
+  $('capoDown').disabled = settings.capo <= 0;
+  $('capoUp').disabled = settings.capo >= CAPO_MAX;
+  prepareSound();
 }
+
+function prepareSound() {
+  const notes = settings.playMode === 'notes'
+    ? buildScale(settings.key, settings.scale).map((n) => n.midi + settings.capo)
+    : chords.flatMap((c) => c.notes);
+  engine.prepare(notes);
+}
+
+function setCapo(n) {
+  const next = clamp(n, 0, CAPO_MAX);
+  if (next === settings.capo) return;
+  settings.capo = next;
+  buildKeys();
+  persist();
+  buzz(8);
+}
+$('capoDown').addEventListener('click', () => setCapo(settings.capo - 1));
+$('capoUp').addEventListener('click', () => setCapo(settings.capo + 1));
 
 // ---------------------------------------------------------------- modes ----------
 
@@ -175,63 +180,64 @@ function setupSegmented(el, key, onChange) {
   return paint;
 }
 
-const paintPlayMode = setupSegmented($('playModeSeg'), 'playMode', buildKeys);
-const paintBellowsMode = setupSegmented($('bellowsModeSeg'), 'bellowsMode', updateStatus);
+const paintPlayMode = setupSegmented($('playModeSeg'), 'playMode', () => {
+  buildKeys();
+  updateStatus();
+});
+const paintStrumMode = setupSegmented($('strumModeSeg'), 'strumMode', updateStatus);
 
 // ---------------------------------------------------------------- settings -------
 
 const pct = (v) => `${Math.round(v * 100)}%`;
 const SCHEMA = [
   {
+    section: 'Shake strumming',
+    items: [
+      { key: 'threshold', type: 'range', label: 'Strum trigger', min: 1, max: 15, step: 0.5, fmt: (v) => `${v.toFixed(1)} m/s²`, help: 'How hard a flick must be to strum. Raise it if the ukulele strums by accident.' },
+      { key: 'sensitivity', type: 'range', label: 'Loudness sensitivity', min: 0.3, max: 3, step: 0.05, fmt: (v) => `${v.toFixed(2)}×`, help: 'Lower it if every strum is already at full volume. Raise it if strums are too quiet.' },
+      { key: 'minGap', type: 'range', label: 'Shortest gap between strums', min: 80, max: 400, step: 10, fmt: (v) => `${v} ms`, help: 'Raise it if one flick strums twice. Lower it for very fast strumming.' },
+      { key: 'rotationWeight', type: 'range', label: 'Wrist rotation weight', min: 0, max: 3, step: 0.1, fmt: (v) => v.toFixed(1), help: 'How much twisting your wrist counts, compared with moving the phone.' },
+    ],
+  },
+  {
     section: 'Sound',
     items: [
       { key: 'volume', type: 'range', label: 'Master volume', min: 0, max: 1, step: 0.01, fmt: pct },
       { key: 'muted', type: 'toggle', label: 'Mute' },
-      { key: 'register', type: 'select', label: 'Reed register', options: Object.entries(REGISTERS).map(([k, r]) => [k, r.label]) },
-      { key: 'brightness', type: 'range', label: 'Brightness', min: 0, max: 1, step: 0.01, fmt: pct, help: 'How much the tone opens up when you push harder.' },
-      { key: 'vibrato', type: 'range', label: 'Vibrato depth', min: 0, max: 15, step: 0.5, fmt: (v) => `${v} ¢` },
-      { key: 'freeLevel', type: 'range', label: 'Free-play level', min: 0.1, max: 1, step: 0.01, fmt: pct, help: 'Constant bellows pressure used in Free-play mode.' },
+      { key: 'tone', type: 'range', label: 'String brightness', min: 0, max: 1, step: 0.05, fmt: pct },
+      { key: 'sustain', type: 'range', label: 'Ring time', min: 0.4, max: 4, step: 0.1, fmt: (v) => `${v.toFixed(1)} s` },
+      { key: 'spread', type: 'range', label: 'Strum spread', min: 0, max: 60, step: 1, fmt: (v) => `${v} ms`, help: 'Time between one string and the next. Higher sounds slower and more rolled.' },
+      { key: 'tuning', type: 'select', label: 'Tuning', options: [['high', 'Standard, high G (G4 C4 E4 A4)'], ['low', 'Low G (G3 C4 E4 A4)']] },
     ],
   },
   {
     section: 'Keys',
     items: [
       { key: 'key', type: 'select', label: 'Key', options: KEY_IDS.map((k) => [k, keyLabel(k)]) },
-      { key: 'scale', type: 'select', label: 'Scale', options: Object.entries(SCALES).map(([k, s]) => [k, s.label]), help: 'Notes mode uses the scale; Chords mode uses the key’s major or minor chords (unless you set your own).' },
-    ],
-  },
-  {
-    section: 'Bellows motion tuning',
-    items: [
-      { key: 'threshold', type: 'range', label: 'Movement threshold', min: 0, max: 4, step: 0.05, fmt: (v) => `${v.toFixed(2)} m/s²`, help: 'Smoothed motion below this is treated as “still” → no air. Raise it if the phone plays while resting.' },
-      { key: 'sensitivity', type: 'range', label: 'Acceleration sensitivity', min: 0.2, max: 4, step: 0.05, fmt: (v) => `${v.toFixed(2)}×`, help: 'How quickly loudness rises above the threshold. 1× = full volume at threshold + 5 m/s².' },
-      { key: 'smoothing', type: 'range', label: 'Smoothing (low-pass)', min: 0, max: 0.95, step: 0.01, fmt: (v) => v.toFixed(2), help: 'Higher = steadier but laggier. Also slows the fade: lower it (and the window) for a faster stop.' },
-      { key: 'window', type: 'range', label: 'Moving-average window', min: 1, max: 20, step: 1, fmt: (v) => `${v} samples` },
-      { key: 'attack', type: 'range', label: 'Air attack', min: 0.005, max: 0.3, step: 0.005, fmt: (v) => `${Math.round(v * 1000)} ms`, help: 'How fast the sound swells when you start moving.' },
-      { key: 'release', type: 'range', label: 'Fade-out time (air release)', min: 0.02, max: 2, step: 0.01, fmt: (v) => `${Math.round(v * 1000)} ms`, help: 'How long the sound takes to die away after you stop moving. Lower = faster fade. ~100 ms is snappy, ~800 ms is lush.' },
-      { key: 'rotationWeight', type: 'range', label: 'Rotation / swing weight', min: 0, max: 2, step: 0.05, fmt: (v) => v.toFixed(2), help: 'Adds gyroscope rotation (per 100 °/s) to the motion signal.' },
-      { key: 'motionSource', type: 'select', label: 'Acceleration source', options: [['calibrated', 'Calibrated (raw − restAccel)'], ['linear', 'Browser linear (gravity removed)']] },
-      { key: 'driftFollow', type: 'toggle', label: 'Follow baseline drift', help: 'Slowly re-centres the calibrated baseline so a new resting angle becomes silent.' },
-      { key: 'driftTau', type: 'range', label: 'Drift follow time', min: 0.5, max: 15, step: 0.5, fmt: (v) => `${v} s` },
+      { key: 'scale', type: 'select', label: 'Scale', options: Object.entries(SCALES).map(([k, s]) => [k, s.label]), help: 'Notes mode uses the scale. Chords mode uses the key’s major or minor chords, unless you set your own.' },
     ],
   },
   {
     section: 'Feedback',
-    items: [{ key: 'haptics', type: 'toggle', label: 'Haptic feedback', help: hapticsSupported ? 'Short vibration on key presses.' : 'Not supported by this browser (e.g. iOS Safari).' }],
+    items: [{ key: 'haptics', type: 'toggle', label: 'Haptic feedback', help: hapticsSupported ? 'Short vibration when you play.' : 'Not supported by this browser (e.g. iOS Safari).' }],
   },
 ];
 
+let toneTimer = 0;
 function applySetting(key) {
   switch (key) {
     case 'volume': engine.setVolume(settings.volume); break;
     case 'muted': engine.setMuted(settings.muted); paintMute(); break;
-    case 'brightness': engine.setBrightness(settings.brightness); break;
-    case 'vibrato': engine.setVibrato(settings.vibrato); break;
-    case 'register': engine.setRegister(settings.register); break;
-    case 'key': case 'scale': buildKeys(); break;
-    case 'window': case 'smoothing': motion.updateFilters(); break;
+    case 'spread': engine.setSpread(settings.spread); break;
+    case 'tone': case 'sustain':
+      engine.setTone(settings.tone);
+      engine.setSustain(settings.sustain);
+      clearTimeout(toneTimer);
+      toneTimer = setTimeout(prepareSound, 200); // re-render strings once the slider settles
+      break;
+    case 'key': case 'scale': case 'tuning': case 'capo': buildKeys(); break;
     case 'playMode': paintPlayMode(); buildKeys(); break;
-    case 'bellowsMode': paintBellowsMode(); break;
+    case 'strumMode': paintStrumMode(); break;
   }
   updateStatus();
 }
@@ -241,7 +247,6 @@ const panel = new SettingsPanel($('settingsBody'), settings, SCHEMA, (key, value
   applySetting(key);
   persist();
 });
-
 const keyPicker = new KeyPicker($('keyDialog'), settings, (key) => {
   applySetting(key);
   panel.sync(key);
@@ -249,20 +254,23 @@ const keyPicker = new KeyPicker($('keyDialog'), settings, (key) => {
 });
 const chordEditor = new ChordEditor($('chordDialog'), settings, () => {
   buildKeys();
+  updateStatus();
   persist();
 });
 $('keyBtn').addEventListener('click', () => keyPicker.open());
+$('editBtn').addEventListener('click', () => chordEditor.open());
+$('settingsBtn').addEventListener('click', () => $('settingsDialog').showModal());
 
 for (const d of ['settingsDialog', 'keyDialog', 'chordDialog']) {
   $(d).addEventListener('click', (e) => {
     if (e.target === $(d)) $(d).close(); // tap backdrop to close
   });
+  $(d).addEventListener('close', () => detector.reset());
 }
 
-$('settingsBtn').addEventListener('click', () => $('settingsDialog').showModal());
 $('resetBtn').addEventListener('click', () => {
-  const { playMode, bellowsMode, customChords, chordSource } = settings;
-  Object.assign(settings, DEFAULTS, { playMode, bellowsMode, customChords, chordSource }); // keep the user's chords
+  const { playMode, strumMode, customChords, chordSource } = settings;
+  Object.assign(settings, DEFAULTS, { playMode, strumMode, customChords, chordSource }); // keep the user's chords
   Object.keys(DEFAULTS).forEach(applySetting);
   panel.syncAll();
   persist();
@@ -297,9 +305,8 @@ $('startBtn').addEventListener('click', async () => {
     /* ignore */
   }
   started = true;
-  engine.setVolume(settings.volume);
-  engine.setMuted(settings.muted);
   $('startOverlay').hidden = true;
+  prepareSound();
   requestWakeLock();
   await perm;
   updateStatus();
@@ -322,13 +329,11 @@ document.addEventListener('visibilitychange', () => {
     }
   } else {
     keyboard.releaseAll();
+    engine.stopAll();
   }
 });
 window.addEventListener('pagehide', () => saveSettings(settings)); // don't lose the last change
-window.addEventListener('blur', () => {
-  keyboard.releaseAll();
-  sim.space = false;
-});
+window.addEventListener('blur', () => keyboard.releaseAll());
 
 const SENSOR_LABELS = {
   [PERM.IDLE]: 'Sensors off',
@@ -348,33 +353,22 @@ const SENSOR_HINTS = {
   [PERM.INSECURE]: 'Sensors need HTTPS (tap the chip for help).',
   [PERM.NO_DATA]: 'No motion data (desktop?).',
 };
-const CALIB_LABELS = { uncalibrated: 'Uncalibrated', calibrating: 'Calibrating…', calibrated: 'Calibrated' };
-// Compact labels for narrow phones (the top bar also holds the key button).
 const SENSOR_SHORT = { idle: 'Off', requesting: 'Asking', listening: 'Wait', active: 'Live', denied: 'Blocked', unavailable: 'None', insecure: 'HTTPS', 'no-data': 'No data' };
-const CALIB_SHORT = { uncalibrated: 'Not cal.', calibrating: 'Cal…', calibrated: 'Cal ✓' };
 
 function updateStatus() {
   const chip = $('sensorChip');
   chip.dataset.state = motion.permission;
   chip.querySelector('.chip-label').textContent = SENSOR_LABELS[motion.permission];
   chip.querySelector('.chip-short').textContent = SENSOR_SHORT[motion.permission];
-  const cchip = $('calibChip');
-  cchip.dataset.state = motion.calibration;
-  cchip.querySelector('.chip-label').textContent = CALIB_LABELS[motion.calibration];
-  cchip.querySelector('.chip-short').textContent = CALIB_SHORT[motion.calibration];
-  $('calibBtn').textContent = motion.calibrated ? 'Re-calibrate' : 'Calibrate';
-  $('calibBtn').classList.toggle('primary', !motion.calibrated || !motion.active);
 
-  // Show the simulator automatically whenever real motion data is not available.
-  const autoSim = started && !motion.active && motion.permission !== PERM.REQUESTING && motion.permission !== PERM.LISTENING;
-  setSimVisible(sim.forced ?? autoSim);
-
+  const notes = settings.playMode === 'notes';
+  const shake = settings.strumMode === 'shake';
   let msg;
   if (!started) msg = 'Tap Start to begin.';
-  else if (settings.bellowsMode === 'free') msg = 'Free-play: held keys sound continuously at the Free-play level (Settings).';
-  else if (!motion.active) msg = `${SENSOR_HINTS[motion.permission] ?? motion.message} Motion mode is driven by the simulator for now.`;
-  else if (!motion.calibrated) msg = 'Hold the phone in your starting position and tap Calibrate. (Auto-baseline is used until then.)';
-  else msg = 'Hold a key and push / pull the phone like bellows.';
+  else if (!notes && !chords.length) msg = 'No chords yet. Tap Edit chords to add some.';
+  else if (shake && !motion.active) msg = `${SENSOR_HINTS[motion.permission] ?? motion.message} ${notes ? 'Tapping notes still works.' : 'Swipe the strings, or switch to Tap.'}`;
+  else if (notes) msg = shake ? 'Tap notes to pluck them. Hold and flick to repeat.' : 'Tap notes to pluck them.';
+  else msg = shake ? 'Touch a chord, then flick the phone or swipe the strings.' : 'Touch a chord to strum it, or swipe the strings.';
   $('statusLine').textContent = msg;
 }
 motion.onChange = updateStatus;
@@ -386,148 +380,35 @@ $('sensorChip').addEventListener('click', () => {
   }
 });
 
-// ---------------------------------------------------------------- calibration -----
-
-let calibCancelled = false;
-
-async function runCalibration() {
-  if (!started) return;
-  if (!motion.active) {
-    toast('Calibration needs live motion data. On a laptop, use the simulator instead.', 4500);
-    return;
-  }
-  const ov = $('calibOverlay');
-  const title = $('calibTitle');
-  const text = $('calibText');
-  const count = $('calibCount');
-  const bar = $('calibProgress');
-  calibCancelled = false;
-  ov.hidden = false;
-  ov.dataset.phase = 'countdown';
-  $('calibRetry').hidden = true;
-  keyboard.releaseAll();
-  title.textContent = 'Get into position';
-  text.textContent = 'Hold the phone where you start playing — like gripping the accordion’s side.';
-  bar.style.transition = 'none';
-  bar.style.width = '0%';
-
-  for (let n = 3; n > 0; n--) {
-    count.textContent = n;
-    if (settings.haptics) haptic(15);
-    await sleep(800);
-    if (calibCancelled) return;
-  }
-
-  ov.dataset.phase = 'capture';
-  title.textContent = 'Hold still…';
-  text.textContent = 'Capturing your resting position.';
-  count.textContent = '●';
-  motion.startCapture();
-  requestAnimationFrame(() => {
-    bar.style.transition = 'width 1.2s linear';
-    bar.style.width = '100%';
-  });
-  await sleep(1200);
-  if (calibCancelled) return;
-
-  const r = motion.finishCapture();
-  if (r.ok) {
-    ov.dataset.phase = 'done';
-    title.textContent = 'Calibrated ✓';
-    text.textContent = `Baseline captured from ${r.samples} samples (jitter ${r.std.toFixed(2)} m/s²).`;
-    count.textContent = '✓';
-    if (settings.haptics) haptic([20, 40, 20]);
-    await sleep(900);
-    ov.hidden = true;
-  } else {
-    ov.dataset.phase = 'error';
-    title.textContent = r.reason === 'moving' ? 'Too much movement' : 'No sensor data';
-    text.textContent =
-      r.reason === 'moving'
-        ? `The phone moved during capture (jitter ${r.std.toFixed(2)} m/s²). Brace your arms and try again.`
-        : 'No motion samples arrived during capture. Check sensor permission.';
-    count.textContent = '!';
-    $('calibRetry').hidden = false;
-    if (settings.haptics) haptic([60, 40, 60]);
-  }
-  updateStatus();
-}
-
-$('calibBtn').addEventListener('click', runCalibration);
-$('calibChip').addEventListener('click', runCalibration);
-$('calibRetry').addEventListener('click', runCalibration);
-$('calibCancel').addEventListener('click', () => {
-  calibCancelled = true;
-  if (motion.calibration === 'calibrating') motion.cancelCapture();
-  $('calibOverlay').hidden = true;
-  updateStatus();
-});
-
-// ---------------------------------------------------------------- simulator -------
-
-function setSimVisible(v) {
-  sim.shown = v;
-  $('simPanel').hidden = !v;
-  $('simToggle').setAttribute('aria-pressed', String(v));
-}
-$('simToggle').addEventListener('click', () => {
-  sim.forced = !sim.shown;
-  setSimVisible(sim.forced);
-});
-$('simSlider').addEventListener('input', (e) => (sim.slider = parseFloat(e.target.value)));
-
-{
-  const pad = $('dragPad');
-  let last = null;
-  pad.addEventListener('pointerdown', (e) => {
-    e.preventDefault();
-    pad.setPointerCapture(e.pointerId);
-    last = { x: e.clientX, y: e.clientY, t: performance.now() };
-  });
-  pad.addEventListener('pointermove', (e) => {
-    if (!last) return;
-    const now = performance.now();
-    const dt = Math.max(1, now - last.t) / 1000;
-    const speed = Math.hypot(e.clientX - last.x, e.clientY - last.y) / dt; // px/s
-    sim.drag = Math.max(sim.drag, clamp(speed / 1500));
-    last = { x: e.clientX, y: e.clientY, t: now };
-  });
-  const end = () => (last = null);
-  pad.addEventListener('pointerup', end);
-  pad.addEventListener('pointercancel', end);
-}
-
 // ---------------------------------------------------------------- computer keyboard
 
 const kbdHeld = new Map(); // key -> item id
-const isTyping = (e) => e.target.closest?.('input, select, textarea') || document.querySelector('dialog[open]');
+const isTyping = (e) => e.target.closest?.('input, select, textarea') || dialogOpen();
 
 window.addEventListener('keydown', (e) => {
   if (isTyping(e) || e.metaKey || e.ctrlKey || e.altKey) return;
   const k = e.key.toLowerCase();
   if (e.code === 'Space') {
+    if (!started) return;
     e.preventDefault();
-    sim.space = true;
+    if (!e.repeat) strum(0.75, e.shiftKey ? 'up' : 'down');
     return;
   }
   if (e.repeat) return;
   if (k === 'm') return toggleMute();
   if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
     e.preventDefault();
-    return setOctave(settings.octave + (e.key === 'ArrowUp' ? 1 : -1));
+    return setCapo(settings.capo + (e.key === 'ArrowUp' ? 1 : -1));
   }
-  if (k === 'c') return runCalibration();
   if (k === 'n') return document.querySelector(`#playModeSeg [data-value="${settings.playMode === 'notes' ? 'chords' : 'notes'}"]`).click();
-  if (k === 'b') return document.querySelector(`#bellowsModeSeg [data-value="${settings.bellowsMode === 'motion' ? 'free' : 'motion'}"]`).click();
+  if (k === 'b') return document.querySelector(`#strumModeSeg [data-value="${settings.strumMode === 'shake' ? 'tap' : 'shake'}"]`).click();
   const id = hintMap.get(k);
   if (!id || !started) return;
   e.preventDefault();
-  if (id === 'drone') return setDrone(!droneOn);
   kbdHeld.set(k, id);
   keyboard.press(id);
 });
 window.addEventListener('keyup', (e) => {
-  if (e.code === 'Space') sim.space = false;
   const k = e.key.toLowerCase();
   const id = kbdHeld.get(k);
   if (id) {
@@ -550,78 +431,48 @@ function toast(msg, ms = 3000) {
 // ---------------------------------------------------------------- main loop -------
 
 const telemetry = new Telemetry($('telemetry'), $('teleGrid'), $('spark'));
-const fmt = (v, d = 2) => (v == null || Number.isNaN(v) ? '—' : v.toFixed(d));
-const fmtVec = (v) => (v ? `${fmt(v.x, 1)}, ${fmt(v.y, 1)}, ${fmt(v.z, 1)}` : '—');
-const els = {
-  motionFill: $('motionFill'),
-  tick: $('thresholdTick'),
-  motionVal: $('motionVal'),
-  airFill: $('airFill'),
-  airVal: $('airVal'),
-  padGlow: $('padGlow'),
-  app: $('app'),
-};
+const fmt = (v, d = 1) => (v == null || Number.isNaN(v) ? '—' : v.toFixed(d));
 
 let lastT = performance.now();
 function frame(now) {
   const dt = Math.min(0.1, (now - lastT) / 1000);
   lastT = now;
-  const full = fullIntensity(settings);
+  meter *= Math.exp(-dt / 0.35);
+  const level = motion.active ? motion.level : 0;
+  const full = fullLevel(settings);
+  const n = clamp(level / full);
 
-  // Simulated intensity (desktop fallback), in the same m/s² units as the sensor path.
-  sim.drag *= Math.exp(-dt / 0.25);
-  const simNorm = sim.shown ? Math.max(sim.slider, sim.drag, sim.space ? 0.7 : 0) : 0;
-  const simIntensity = simNorm * full;
-  const sensorIntensity = motion.active ? motion.intensity : 0;
-  const intensity = Math.max(sensorIntensity, simIntensity);
+  $('motionFill').style.transform = `scaleX(${n})`;
+  $('motionFill').classList.toggle('over', level > settings.threshold);
+  $('thresholdTick').style.left = `${(settings.threshold / full) * 100}%`;
+  $('motionVal').textContent = level.toFixed(1);
+  $('strumFill').style.transform = `scaleX(${meter})`;
+  $('strumVal').textContent = lastStrum;
+  $('app').style.setProperty('--air', meter.toFixed(3));
 
-  const gain = bellows.update(dt, settings, intensity);
-  engine.setExpression(gain);
-
-  // Meters
-  const motionN = clamp(intensity / full);
-  els.motionFill.style.transform = `scaleX(${motionN})`;
-  els.tick.style.left = `${(settings.threshold / full) * 100}%`;
-  els.motionVal.textContent = intensity.toFixed(2);
-  els.motionFill.classList.toggle('over', settings.bellowsMode === 'motion' && intensity > settings.threshold);
-  els.airFill.style.transform = `scaleX(${gain})`;
-  els.airVal.textContent = `${Math.round(gain * 100)}%`;
-  els.padGlow.style.opacity = sim.drag.toFixed(3);
-  els.app.style.setProperty('--air', gain.toFixed(3));
-  els.app.classList.toggle('sounding', gain > 0.02 && engine.voices.size > 0);
-
-  telemetry.plot(motionN, settings.threshold / full, gain);
-  const od = motion.orientDelta;
-  telemetry.update(now, [
-    ['Permission', motion.permission, motion.active ? 'good' : motion.permission === PERM.DENIED || motion.permission === PERM.INSECURE ? 'bad' : 'warn'],
-    ['Calibration', motion.calibration, motion.calibrated ? 'good' : 'warn'],
-    ['Event rate', motion.active ? `${fmt(motion.eventRate, 0)} Hz` : '—'],
-    ['Raw accel+g', `${fmtVec(motion.active ? motion.raw : null)}`],
-    ['|raw|', motion.active ? `${fmt(motion.rawMag)} m/s²` : '—'],
-    ['restAccel', fmtVec(motion.rest)],
-    ['|Δ| calibrated', motion.active ? `${fmt(motion.deltaMag)} m/s²` : '—'],
-    ['|linear| (browser)', motion.linearMag != null ? `${fmt(motion.linearMag)} m/s²` : 'n/a'],
-    ['Rotation rate', motion.active ? `${fmt(motion.rotMag, 0)} °/s` : '—'],
-    ['Pitch / roll Δ', od ? `${fmt(od.pitch, 1)}° / ${fmt(od.roll, 1)}°` : '—'],
-    ['Sensor intensity', `${fmt(sensorIntensity)} m/s²`],
-    ['Sim intensity', sim.shown ? `${fmt(simIntensity)} m/s²` : 'off'],
-    ['Threshold', `${fmt(settings.threshold)} m/s²`],
-    ['Drive → gain', `${fmt(bellows.drive)} → ${fmt(gain)}`, gain > 0.02 ? 'good' : ''],
-    ['Bellows gain node', fmt(engine.bellowsGain, 3)],
-    ['Output level', engine.ready ? `${fmt(Math.max(-99, engine.levelDb()), 1)} dBFS` : '—'],
-    ['Active notes', engine.activeNotes().map((m) => noteName(m, useFlats(settings.key, settings.scale))).join(' ') || '—'],
-    ['Keys held', keyboard.activeLabels().join(' ') + (droneOn ? ' +drone' : '') || '—'],
-    ['Modes', `${settings.playMode} · ${settings.bellowsMode}`],
-    ['Audio', engine.state],
-  ]);
-
+  telemetry.plot(n, settings.threshold / full, meter);
+  if (telemetry.open) {
+    telemetry.update(now, [
+      ['Sensors', motion.permission, motion.active ? 'good' : 'warn'],
+      ['Event rate', motion.active ? `${fmt(motion.eventRate, 0)} Hz` : '—'],
+      ['Acceleration', motion.active ? `${fmt(motion.accel)} m/s²` : '—'],
+      ['Rotation', motion.active ? `${fmt(motion.rotMag, 0)} °/s` : '—'],
+      ['Shake level', `${fmt(level)} m/s²`],
+      ['Trigger / full', `${fmt(settings.threshold)} / ${fmt(full)} m/s²`],
+      ['Last strum', lastStrum],
+      ['Chord', current ? `${current.name} (${current.frets.join('')})` : '—'],
+      ['Ringing', engine.activeNotes().map((m) => noteName(m, useFlats(settings.key, settings.scale))).join(' ') || '—'],
+      ['Output level', engine.ready ? `${fmt(Math.max(-99, engine.levelDb()))} dBFS` : '—'],
+      ['Audio', engine.state],
+    ]);
+  }
   requestAnimationFrame(frame);
 }
 
 // ---------------------------------------------------------------- boot ------------
 
 if (!window.isSecureContext) {
-  $('startNote').textContent = 'Heads-up: this page is not on HTTPS, so phone motion sensors will be blocked. Sound and the simulator still work.';
+  $('startNote').textContent = 'Heads-up: this page is not on HTTPS, so motion sensors will be blocked. Tap mode and swiping the strings still work.';
 }
 paintMute();
 buildKeys();
@@ -629,4 +480,4 @@ updateStatus();
 requestAnimationFrame(frame);
 
 // Handy for debugging from the console.
-window.accordionLab = { engine, motion, bellows, settings, sim };
+window.ukuleleLab = { engine, motion, detector, settings };

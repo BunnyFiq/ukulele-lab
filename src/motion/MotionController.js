@@ -1,14 +1,10 @@
-// Sensor access, permission handling, calibration and motion-intensity estimation.
+// Sensor access, permission handling and motion level for strum detection.
 //
-// Pipeline per devicemotion event (~60 Hz):
-//   accelerationIncludingGravity (raw, m/s²)
-//     − baseline (restAccel from calibration, slowly drift-tracked; or an automatic gravity
-//       estimate while uncalibrated)                                  -> |Δ| calibrated delta
-//   [or the browser's own gravity-free `acceleration` if motionSource = 'linear']
-//   + rotationWeight × |rotationRate| / 100   (swinging the phone also counts as bellows work)
-//     -> moving average (window N) -> one-pole low-pass (smoothing)   -> intensity (m/s²)
+// Per devicemotion event (~60 Hz):
+//   level = |acceleration without gravity| + rotationWeight × |rotationRate| / 100
+// If the browser gives no gravity-free value, gravity is estimated and subtracted instead.
 
-import { MovingAverage, LowPass, vlen, vsub } from './filters.js';
+import { vlen, vsub } from './filters.js';
 
 export const PERM = {
   IDLE: 'idle',
@@ -21,7 +17,6 @@ export const PERM = {
   NO_DATA: 'no-data',
 };
 
-const CALIB_MAX_STD = 0.8; // m/s² – more jitter than this during capture = "you moved"
 const NO_DATA_TIMEOUT = 2500;
 
 export class MotionController {
@@ -29,46 +24,22 @@ export class MotionController {
     this.settings = settings;
     this.permission = PERM.IDLE;
     this.message = 'Tap Start to enable motion sensors.';
-    this.calibration = 'uncalibrated'; // 'uncalibrated' | 'calibrating' | 'calibrated'
-    this.rest = null; // calibrated resting acceleration-including-gravity vector
-    this.restOrient = null; // { beta, gamma }
-    this.gravityEst = null; // automatic baseline when uncalibrated
-    this.raw = { x: 0, y: 0, z: 0 };
-    this.rawMag = 0;
-    this.delta = { x: 0, y: 0, z: 0 };
-    this.deltaMag = 0;
-    this.linearMag = null;
+    this.gravityEst = null;
+    this.accel = 0;
     this.rotMag = 0;
-    this.combined = 0;
-    this.intensity = 0;
-    this.orient = { alpha: null, beta: null, gamma: null };
+    this.level = 0;
     this.eventRate = 0;
     this.onChange = null;
+    this.onSample = null; // (level, timeMs) for every sensor event
     this._gotData = false;
     this._count = 0;
     this._rateT = performance.now();
     this._lastT = null;
-    this._capture = null;
-    this._ma = new MovingAverage(settings.window);
-    this._lp = new LowPass(settings.smoothing);
     this._onMotion = this._onMotion.bind(this);
-    this._onOrient = this._onOrient.bind(this);
   }
 
   get active() {
     return this.permission === PERM.ACTIVE;
-  }
-
-  get calibrated() {
-    return this.calibration === 'calibrated';
-  }
-
-  /** Pitch/roll in degrees relative to the calibrated pose (null if unknown). */
-  get orientDelta() {
-    const o = this.orient;
-    if (o.beta == null) return null;
-    const base = this.restOrient ?? { beta: 0, gamma: 0 };
-    return { pitch: o.beta - base.beta, roll: o.gamma - base.gamma };
   }
 
   _set(permission, message) {
@@ -79,7 +50,7 @@ export class MotionController {
 
   /**
    * Call synchronously inside a click/tap handler. On iOS 13+ Safari, requestPermission()
-   * only works when invoked directly from a user gesture, so both requests are started
+   * only works when invoked directly from a user gesture, so it is started
    * before any `await`.
    */
   requestPermission() {
@@ -88,20 +59,17 @@ export class MotionController {
       return Promise.resolve(this.permission);
     }
     if (typeof window.DeviceMotionEvent === 'undefined') {
-      this._set(PERM.UNAVAILABLE, 'This browser has no motion-sensor API. Use the bellows simulator.');
+      this._set(PERM.UNAVAILABLE, 'This browser has no motion-sensor API. Swipe the strings or use Tap mode.');
       return Promise.resolve(this.permission);
     }
     if (this.permission === PERM.ACTIVE || this.permission === PERM.LISTENING) return Promise.resolve(this.permission);
 
     this._set(PERM.REQUESTING, 'Requesting motion-sensor permission…');
     const needsMotion = typeof DeviceMotionEvent.requestPermission === 'function';
-    const needsOrient =
-      typeof window.DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function';
     const motionReq = needsMotion ? DeviceMotionEvent.requestPermission() : Promise.resolve('granted');
-    const orientReq = needsOrient ? DeviceOrientationEvent.requestPermission().catch(() => 'denied') : Promise.resolve('granted');
 
-    return Promise.all([motionReq, orientReq])
-      .then(([m]) => {
+    return motionReq
+      .then((m) => {
         if (m !== 'granted') {
           this._set(PERM.DENIED, 'Motion access was denied. iOS: close the tab, reopen the page and tap “Allow” (or clear it in Settings › Apps › Safari › Advanced › Website Data). Android/Chrome: Site settings › Motion sensors › Allow.');
         } else {
@@ -117,24 +85,12 @@ export class MotionController {
 
   _attach() {
     window.addEventListener('devicemotion', this._onMotion);
-    window.addEventListener('deviceorientation', this._onOrient);
     this._set(PERM.LISTENING, 'Waiting for sensor data…');
     setTimeout(() => {
       if (!this._gotData) {
-        this._set(PERM.NO_DATA, 'No motion data received (desktop browser or sensors disabled). Use the bellows simulator, or open this page on a phone.');
+        this._set(PERM.NO_DATA, 'No motion data received (desktop browser or sensors disabled). Swipe the strings or use Tap mode, or open this page on a phone.');
       }
     }, NO_DATA_TIMEOUT);
-  }
-
-  updateFilters() {
-    this._ma.setSize(this.settings.window);
-    this._lp.a = this.settings.smoothing;
-  }
-
-  _onOrient(e) {
-    if (e.beta == null) return;
-    this.orient = { alpha: e.alpha, beta: e.beta, gamma: e.gamma };
-    this._capture?.orient.push({ beta: e.beta, gamma: e.gamma });
   }
 
   _onMotion(e) {
@@ -155,91 +111,16 @@ export class MotionController {
       this._rateT = now;
     }
 
-    const s = this.settings;
     const raw = { x: g.x, y: g.y, z: g.z };
-    this.raw = raw;
-    this.rawMag = vlen(raw);
-    this._capture?.acc.push(raw);
-
-    // Baseline: calibrated rest vector (optionally drift-tracked) or automatic gravity estimate.
-    let base;
-    if (this.calibrated && this.rest) {
-      if (s.driftFollow) {
-        const k = 1 - Math.exp(-dt / Math.max(0.5, s.driftTau));
-        this.rest = {
-          x: this.rest.x + (raw.x - this.rest.x) * k,
-          y: this.rest.y + (raw.y - this.rest.y) * k,
-          z: this.rest.z + (raw.z - this.rest.z) * k,
-        };
-      }
-      base = this.rest;
-    } else {
-      if (!this.gravityEst) this.gravityEst = { ...raw };
-      const k = 1 - Math.exp(-dt / 0.5);
-      this.gravityEst = {
-        x: this.gravityEst.x + (raw.x - this.gravityEst.x) * k,
-        y: this.gravityEst.y + (raw.y - this.gravityEst.y) * k,
-        z: this.gravityEst.z + (raw.z - this.gravityEst.z) * k,
-      };
-      base = this.gravityEst;
-    }
-    this.delta = vsub(raw, base);
-    this.deltaMag = vlen(this.delta);
+    this.gravityEst ??= { ...raw };
+    const k = 1 - Math.exp(-dt / 0.5);
+    for (const axis of ['x', 'y', 'z']) this.gravityEst[axis] += (raw[axis] - this.gravityEst[axis]) * k;
 
     const a = e.acceleration;
-    this.linearMag = a && a.x != null ? vlen(a) : null;
+    this.accel = a && a.x != null ? vlen(a) : vlen(vsub(raw, this.gravityEst));
     const r = e.rotationRate;
     this.rotMag = r && r.alpha != null ? Math.hypot(r.alpha, r.beta, r.gamma) : 0;
-
-    const accel = s.motionSource === 'linear' && this.linearMag != null ? this.linearMag : this.deltaMag;
-    this.combined = accel + (s.rotationWeight * this.rotMag) / 100;
-    this.intensity = this._lp.push(this._ma.push(this.combined));
-  }
-
-  // ---- Calibration -------------------------------------------------------------------
-
-  startCapture() {
-    this._capture = { acc: [], orient: [] };
-    this._prevCalibration = this.calibration;
-    this.calibration = 'calibrating';
-    this.onChange?.();
-  }
-
-  cancelCapture() {
-    this._capture = null;
-    this.calibration = this._prevCalibration ?? 'uncalibrated';
-    this.onChange?.();
-  }
-
-  /** Average the captured samples into restAccel. Returns { ok, reason?, std, samples }. */
-  finishCapture() {
-    const c = this._capture;
-    this._capture = null;
-    const restore = () => {
-      this.calibration = this._prevCalibration ?? 'uncalibrated';
-      this.onChange?.();
-    };
-    if (!c || c.acc.length < 5) {
-      restore();
-      return { ok: false, reason: 'no-data', samples: c?.acc.length ?? 0 };
-    }
-    const n = c.acc.length;
-    const mean = c.acc.reduce((m, v) => ({ x: m.x + v.x / n, y: m.y + v.y / n, z: m.z + v.z / n }), { x: 0, y: 0, z: 0 });
-    const std = Math.sqrt(c.acc.reduce((sum, v) => sum + vlen(vsub(v, mean)) ** 2, 0) / n);
-    if (std > CALIB_MAX_STD) {
-      restore();
-      return { ok: false, reason: 'moving', std, samples: n };
-    }
-    this.rest = mean;
-    if (c.orient.length) {
-      const m = c.orient.length;
-      this.restOrient = c.orient.reduce((o, v) => ({ beta: o.beta + v.beta / m, gamma: o.gamma + v.gamma / m }), { beta: 0, gamma: 0 });
-    }
-    this.calibration = 'calibrated';
-    this._ma.reset();
-    this._lp.reset();
-    this.intensity = 0;
-    this.onChange?.();
-    return { ok: true, std, samples: n, rest: mean };
+    this.level = this.accel + (this.settings.rotationWeight * this.rotMag) / 100;
+    this.onSample?.(this.level, now);
   }
 }
