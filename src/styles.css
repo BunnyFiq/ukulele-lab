@@ -425,3 +425,4 @@ legend { font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.08em; 
 @media (min-width: 900px) and (min-height: 560px) { .keys.percussion { --cols: 4; } }
 @media (orientation: landscape) and (max-height: 520px) { .keys.percussion { --cols: 4; } }
 @media (orientation: landscape) and (max-height: 520px) { .key.perc { gap: 6px; } .key.perc .key-label { font-size: 1rem; } }
+@media (min-width: 900px) and (max-width: 1150px) { .key.perc { gap: 6px; } .key.perc .key-label { font-size: 1rem; } }

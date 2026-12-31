@@ -51,7 +51,8 @@ export class PercussionEngine {
     src.buffer = this.takes.get(`${id}-${direction}`)[this.n++ % TAKES];
     const lp = ctx.createBiquadFilter();
     lp.type = 'lowpass';
-    lp.frequency.value = 2500 + 15000 * velocity; // harder = brighter
+    const metal = id === 'tambourine' || id === 'triangle' || id === 'hihat';
+    lp.frequency.value = (metal ? 9000 : 2500) + (metal ? 9000 : 15000) * velocity; // harder = brighter
     const g = ctx.createGain();
     g.gain.value = (0.12 + 0.88 * velocity ** 1.5) * (direction === 'up' ? 0.8 : 1);
     src.connect(lp).connect(g).connect(this.master);
