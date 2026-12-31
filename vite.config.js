@@ -5,6 +5,7 @@ import basicSsl from '@vitejs/plugin-basic-ssl';
 // `npm run dev:http` -> plain HTTP (fine for desktop testing on localhost)
 export default defineConfig(({ mode }) => ({
   base: './',
+  build: { rollupOptions: { input: { ukulele: 'index.html', percussion: 'percussion/index.html' } } },
   plugins: mode === 'http' ? [] : [basicSsl()],
   server: { host: true, port: 5173 },
   preview: { host: true, port: 4173 },

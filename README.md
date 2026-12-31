@@ -28,6 +28,10 @@ Based on [Accordion Lab](https://github.com/admamrdn/accordion-lab) by admamrdn.
 | `Up` / `Down` | Capo |
 | `N` / `B` / `M` | Chords-Notes / Shake-Tap / Mute |
 
+## Percussion Lab
+
+`percussion/` is a second page: hold an instrument and shake the phone to play it. It has a shaker, tambourine, clap, woodblock, kick, snare, hi-hat and triangle. Hold two at once to play both. **Play beat** gives a steady click (102 BPM to start with). Code is in `src/percussion/`; motion sensing is shared with the ukulele.
+
 ## Tuning the shake
 
 | Problem | Setting |
