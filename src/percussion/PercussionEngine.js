@@ -1,6 +1,13 @@
 // Plays the synthesized hits, plus a metronome click.
 
 import { INSTRUMENTS, renderHit } from './hits.js';
+import tap1 from './samples/tambourine-tap-1.wav?url';
+import tap2 from './samples/tambourine-tap-2.wav?url';
+import shake1 from './samples/tambourine-shake-1.wav?url';
+import shake2 from './samples/tambourine-shake-2.wav?url';
+
+// A tambourine stroke is tap (down), then shake (back up).
+const RECORDED = { 'tambourine-down': [tap1, tap2], 'tambourine-up': [shake1, shake2] };
 
 const TAKES = 3; // slightly different versions of each hit, so repeats don't sound robotic
 
@@ -11,6 +18,9 @@ export class PercussionEngine {
     this.takes = new Map(); // 'shaker-down' -> AudioBuffer[]
     this.n = 0;
     this.timer = 0;
+    // Start downloading straight away, so the recordings are ready when Start is tapped.
+    this.files = Object.entries(RECORDED).map(([key, urls]) => [key, urls.map((u) => fetch(u).then((r) => r.arrayBuffer()))]);
+    this.files.forEach(([, list]) => list.forEach((f) => f.catch(() => {}))); // reported in _loadRecordings
     this.beats = []; // scheduled clicks still to be shown: { beat, time }
   }
 
@@ -32,13 +42,14 @@ export class PercussionEngine {
     comp.release.value = 0.1;
     this.master.connect(comp).connect(ctx.destination);
     if (ctx.state !== 'running') ctx.resume();
-    for (const { id } of INSTRUMENTS) for (const back of [false, true]) this._render(id, back, 1);
-    this.grains = Array.from({ length: 6 }, (_, k) => this._buffer('jingle', { seed: k + 1 }));
+    const synths = INSTRUMENTS.filter((i) => !i.recorded);
+    for (const { id } of synths) for (const back of [false, true]) this._render(id, back, 1);
+    this.ready = this._loadRecordings();
     // The extra takes can wait, so Start feels instant.
     let k = 1;
     const more = () => {
       if (++k > TAKES) return;
-      for (const { id } of INSTRUMENTS) for (const back of [false, true]) this._render(id, back, k);
+      for (const { id } of synths) for (const back of [false, true]) this._render(id, back, k);
       setTimeout(more, 60);
     };
     setTimeout(more, 200);
@@ -57,25 +68,20 @@ export class PercussionEngine {
     this.takes.get(key).push(this._buffer(id, { back, seed }));
   }
 
-  /** Loose jingles that follow the movement itself. Call for every motion sample while held. */
-  jingle(level) {
-    if (!this.ctx || level < 1.2 || Math.random() > level / 14) return;
-    const src = this.ctx.createBufferSource();
-    src.buffer = this.grains[Math.floor(Math.random() * this.grains.length)];
-    src.playbackRate.value = 0.92 + 0.16 * Math.random();
-    const g = this.ctx.createGain();
-    g.gain.value = Math.min(0.32, 0.05 + level * 0.018) * (0.6 + 0.4 * Math.random());
-    src.connect(g).connect(this.master);
-    src.onended = () => g.disconnect();
-    src.start();
+  async _loadRecordings() {
+    for (const [key, list] of this.files) {
+      this.takes.set(key, await Promise.all(list.map(async (f) => this.ctx.decodeAudioData(await f))));
+    }
   }
 
   hit(id, velocity = 0.75, direction = 'down') {
     if (!this.ctx) return;
     const ctx = this.ctx;
-    const src = ctx.createBufferSource();
     const list = this.takes.get(`${id}-${direction}`);
+    if (!list) return; // recording still loading
+    const src = ctx.createBufferSource();
     src.buffer = list[this.n++ % list.length];
+    src.playbackRate.value = 0.98 + 0.04 * Math.random();
     const lp = ctx.createBiquadFilter();
     lp.type = 'lowpass';
     const metal = id === 'tambourine' || id === 'triangle' || id === 'hihat';

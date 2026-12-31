@@ -1,4 +1,4 @@
-// Percussion sounds, synthesized as plain sample arrays (no recordings, testable in Node).
+// Percussion sounds, synthesized as plain sample arrays (testable in Node). The tambourine is a real recording: see samples/.
 
 const TAU = Math.PI * 2;
 
@@ -20,56 +20,12 @@ function band(sr, freq, q) {
 }
 const decay = (t, tau) => Math.exp(-t / tau);
 
-/** Two small metal discs hitting each other: adds a few high, clashing, decaying pitches to buf. */
-function clash(buf, sr, rnd, at, level) {
-  const f = 3300 + 4700 * rnd();
-  const start = Math.round(at * sr);
-  for (const [ratio, g, tau] of [[1, 0.8, 0.07], [1.37, 1, 0.055], [1.83, 0.8, 0.045], [2.31, 0.5, 0.03]]) {
-    const w = (TAU * f * ratio) / sr;
-    if (w > 2.7) continue; // too high for this sample rate
-    // Decaying sine as a two-tap resonator (much faster than calling sin and exp per sample).
-    const phase = TAU * rnd();
-    const r = Math.exp(-1 / (tau * sr));
-    const c1 = 2 * r * Math.cos(w), c2 = r * r;
-    let y1 = Math.sin(phase - w) / r, y2 = Math.sin(phase - 2 * w) / c2;
-    const end = Math.min(buf.length, start + Math.round(tau * 5 * sr));
-    for (let i = start; i < end; i++) {
-      const y = c1 * y1 - c2 * y2;
-      buf[i] += level * g * y;
-      y2 = y1;
-      y1 = y;
-    }
-  }
-}
-
 // Each recipe returns { length (s), fn(t) }. back = the return stroke of a shake.
 const RECIPES = {
   shaker(sr, n, back) {
     const f = band(sr, back ? 6200 : 7400, 1.1);
     const rise = back ? 0.022 : 0.03;
     return { length: 0.2, fn: (t) => f(n()) * (t < rise ? (t / rise) ** 2 : decay(t - rise, back ? 0.022 : 0.032)) };
-  },
-  tambourine(sr, n, back) {
-    // Half-moon tambourine: no skin, two rows of jingles, so a dense metallic shimmer.
-    const length = 0.85;
-    const buf = new Float32Array(Math.round(length * sr));
-    const rnd = () => (n() + 1) / 2;
-    // The shake: both rows land together, bounce back, then rattle to rest.
-    const [first, second, rest] = back ? [9, 8, 30] : [13, 11, 38];
-    for (let k = 0; k < first; k++) clash(buf, sr, rnd, 0.018 * rnd(), 0.5 + 0.4 * rnd());
-    for (let k = 0; k < second; k++) clash(buf, sr, rnd, 0.04 + 0.04 * rnd(), 0.4 + 0.4 * rnd());
-    for (let k = 0; k < rest; k++) {
-      const at = 0.08 + 0.36 * rnd() ** 1.3;
-      clash(buf, sr, rnd, at, 0.75 * decay(at - 0.05, 0.16) * (0.4 + rnd()));
-    }
-    return { length, fn: (t) => buf[Math.round(t * sr)] };
-  },
-  /** A few jingles touching: scattered while the phone keeps moving. */
-  jingle(sr, n) {
-    const buf = new Float32Array(Math.round(0.3 * sr));
-    const rnd = () => (n() + 1) / 2;
-    for (let k = 0; k < 3; k++) clash(buf, sr, rnd, 0.02 * rnd(), 0.5 + 0.5 * rnd());
-    return { length: 0.3, fn: (t) => buf[Math.round(t * sr)] };
   },
   clap(sr, n) {
     const f = band(sr, 1250, 1.3);
@@ -108,11 +64,11 @@ const RECIPES = {
 };
 
 /** Relative loudness, so the set sounds balanced. */
-const LEVEL = { shaker: 0.6, tambourine: 0.85, jingle: 0.5, clap: 0.8, woodblock: 0.7, kick: 1, snare: 0.8, hihat: 0.5, triangle: 0.4 };
+const LEVEL = { shaker: 0.6, clap: 0.8, woodblock: 0.7, kick: 1, snare: 0.8, hihat: 0.5, triangle: 0.4 };
 
 export const INSTRUMENTS = [
   { id: 'shaker', label: 'Shaker' },
-  { id: 'tambourine', label: 'Tambourine' },
+  { id: 'tambourine', label: 'Tambourine', recorded: true },
   { id: 'clap', label: 'Clap' },
   { id: 'woodblock', label: 'Woodblock' },
   { id: 'kick', label: 'Kick drum' },

@@ -67,10 +67,7 @@ keyboard.render(
 
 const detector = new StrumDetector(settings, (velocity, direction) => play(keyboard.heldItems(), velocity, direction));
 motion.onSample = (level, now) => {
-  if (started && settings.mode === 'shake' && !$('settingsDialog').open) {
-    detector.push(level, now);
-    if (keyboard.counts.has('tambourine')) engine.jingle(level);
-  }
+  if (started && settings.mode === 'shake' && !$('settingsDialog').open) detector.push(level, now);
 };
 
 // ---------------------------------------------------------------- controls -------
@@ -156,7 +153,10 @@ async function keepAwake() {
 $('startBtn').addEventListener('click', async () => {
   // Both calls must happen synchronously inside the tap for iOS.
   const perm = motion.requestPermission();
-  try { engine.init(); } catch (err) { toast(err.message); }
+  try {
+    engine.init();
+    engine.ready?.catch(() => toast('The tambourine recording didn’t load. Check your connection and refresh the page.'));
+  } catch (err) { toast(err.message); }
   try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch { /* ignore */ }
   started = true;
   $('startOverlay').hidden = true;

@@ -30,7 +30,7 @@ Based on [Accordion Lab](https://github.com/admamrdn/accordion-lab) by admamrdn.
 
 ## Percussion Lab
 
-`percussion/` is a second page: hold an instrument and shake the phone to play it. It has a shaker, tambourine, clap, woodblock, kick, snare, hi-hat and triangle. Hold two at once to play both. The tambourine also jingles softly with any movement while held. **Play beat** gives a steady click (102 BPM to start with). Code is in `src/percussion/`; motion sensing is shared with the ukulele.
+`percussion/` is a second page: hold an instrument and shake the phone to play it. It has a shaker, tambourine, clap, woodblock, kick, snare, hi-hat and triangle. Hold two at once to play both. **Play beat** gives a steady click (102 BPM to start with). The tambourine is a real recording (tap on the first stroke, shake on the way back) from the CC0 [VCSL](https://github.com/sgossner/VCSL) library. Code is in `src/percussion/`; motion sensing is shared with the ukulele.
 
 ## Tuning the shake
 
