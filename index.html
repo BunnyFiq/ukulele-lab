@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
+    <meta name="theme-color" content="#16100d" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="description" content="Play a synthesized ukulele with your phone: touch to choose chords, flick the phone to strum." />
+    <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
+    <title>Ukulele Lab — shake-to-strum ukulele</title>
+    <script type="module" crossorigin src="./assets/index-Do92eNW_.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-CyZX6F4w.css">
+  </head>
+  <body>
+    <div id="app">
+      <header class="topbar">
+        <div class="brand">
+          <img src="./favicon.svg" alt="" width="28" height="28" />
+          <h1>Ukulele Lab</h1>
+        </div>
+        <button class="key-btn" id="keyBtn" type="button" title="Change key and scale">
+          <span id="keyBtnLabel">C major</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10l5 5 5-5" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" /></svg>
+        </button>
+        <div class="chips">
+          <button class="chip" id="sensorChip" data-state="idle" type="button" title="Sensor permission state">
+            <span class="dot"></span><span class="chip-label">Sensors off</span><span class="chip-short">Off</span>
+          </button>
+        </div>
+        <button class="icon-btn" id="muteBtn" type="button" aria-pressed="false" aria-label="Mute" title="Mute (M)">
+          <svg class="ico-on" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9H4z" /><path d="M16 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" /></svg>
+          <svg class="ico-off" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9H4z" /><path d="M16.5 9.5l5 5m0-5l-5 5" stroke="currentColor" stroke-width="2" stroke-linecap="round" /></svg>
+        </button>
+      </header>
+
+      <section class="modes" aria-label="Modes">
+        <div class="segmented" id="playModeSeg" role="radiogroup" aria-label="Play mode">
+          <button type="button" role="radio" data-value="chords">Chords</button>
+          <button type="button" role="radio" data-value="notes">Notes</button>
+        </div>
+        <div class="segmented" id="strumModeSeg" role="radiogroup" aria-label="Strum mode">
+          <button type="button" role="radio" data-value="shake">Shake</button>
+          <button type="button" role="radio" data-value="tap">Tap</button>
+        </div>
+        <div class="octave" role="group" aria-label="Capo" title="Capo (↑/↓ keys)">
+          <button type="button" id="capoDown" aria-label="Capo down">−</button>
+          <span class="oct-val"><small>Capo</small><b id="capoVal">0</b></span>
+          <button type="button" id="capoUp" aria-label="Capo up">+</button>
+        </div>
+      </section>
+
+      <aside class="sidebar">
+        <section class="meter" aria-label="Strum meter">
+          <div class="meter-row">
+            <span class="meter-label">Shake</span>
+            <div class="track" id="motionTrack"><div class="fill motion" id="motionFill"></div><div class="tick" id="thresholdTick" title="Strum trigger"></div></div>
+            <span class="meter-val" id="motionVal">0.00</span>
+          </div>
+          <div class="meter-row">
+            <span class="meter-label">Strum</span>
+            <div class="track strum-track"><div class="fill strum" id="strumFill"></div></div>
+            <span class="meter-val" id="strumVal">–</span>
+          </div>
+          <p class="status-line" id="statusLine">Tap Start to begin.</p>
+        </section>
+
+        <details class="telemetry" id="telemetry">
+          <summary>Debug telemetry</summary>
+          <div class="legend"><span class="lg-int">shake</span><span class="lg-thr">trigger</span><span class="lg-gain">strum</span></div>
+          <canvas id="spark"></canvas>
+          <dl class="tele-grid" id="teleGrid"></dl>
+        </details>
+      </aside>
+
+      <main class="keys chords" id="keys" aria-label="Chords and notes"></main>
+
+      <section class="strum-pad" id="strumPad" aria-label="Strings: swipe across to strum"></section>
+
+      <footer class="actionbar">
+        <button class="btn" id="editBtn" type="button">Edit chords</button>
+        <button class="btn" id="settingsBtn" type="button">Settings</button>
+      </footer>
+    </div>
+
+    <dialog id="settingsDialog" class="sheet">
+      <form method="dialog">
+        <header class="sheet-head">
+          <h2>Settings</h2>
+          <button class="btn small" value="close">Done</button>
+        </header>
+        <div id="settingsBody" class="sheet-body"></div>
+        <footer class="sheet-foot">
+          <button class="btn small ghost" type="button" id="resetBtn">Reset to defaults</button>
+        </footer>
+      </form>
+    </dialog>
+
+    <dialog id="keyDialog" class="sheet">
+      <form method="dialog">
+        <header class="sheet-head">
+          <h2>Key &amp; scale</h2>
+          <button class="btn small" value="close">Done</button>
+        </header>
+        <div class="sheet-body">
+          <h3 class="sub-h">Key</h3>
+          <div class="pick-grid keys-12" id="keyGrid"></div>
+          <h3 class="sub-h">Scale</h3>
+          <p class="set-help">Sets the Notes keys. In Chords mode, minor scales give the minor key's chords.</p>
+          <div class="pick-grid scales" id="scaleList"></div>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="chordDialog" class="sheet">
+      <form method="dialog">
+        <header class="sheet-head">
+          <h2>Chord buttons</h2>
+          <button class="btn small" value="close">Done</button>
+        </header>
+        <div class="sheet-body">
+          <div class="segmented wide" id="chordSource" role="radiogroup" aria-label="Chord source">
+            <button type="button" role="radio" data-value="key">Key's chords</button>
+            <button type="button" role="radio" data-value="custom">My chords</button>
+          </div>
+
+          <h3 class="sub-h">Your buttons <span class="count-tag" id="chordCount"></span></h3>
+          <ul class="chord-list" id="chordList"></ul>
+          <p class="set-help">‹ moves a chord left, × removes it. Any edit switches to “My chords”. Up to 12.</p>
+
+          <h3 class="sub-h">Type your song's chords</h3>
+          <div class="text-row">
+            <input type="text" id="chordText" placeholder="e.g. C G Am F" autocomplete="off" autocapitalize="characters" spellcheck="false" />
+            <button class="btn small primary" type="button" id="chordTextSet">Set</button>
+          </div>
+          <p class="set-help" id="chordTextMsg">Separate with spaces or commas. Understands C, F#m, Bb7, Ebmaj7, Am7, Bdim, Gsus4, Caug, C/G (the bass note after / isn't played).</p>
+
+          <h3 class="sub-h">Or add one at a time</h3>
+          <div class="pick-grid roots" id="chordRoots"></div>
+          <div class="pick-grid qualities" id="chordQualities"></div>
+          <button class="btn primary add-btn" type="button" id="chordAdd">Add</button>
+
+          <div class="row-btns">
+            <button class="btn small ghost" type="button" id="chordFromKey">Start from key's chords</button>
+            <button class="btn small ghost" type="button" id="chordClear">Clear all</button>
+          </div>
+        </div>
+      </form>
+    </dialog>
+
+    <div class="overlay" id="startOverlay">
+      <div class="card">
+        <img src="./favicon.svg" alt="" width="64" height="64" />
+        <h2>Ukulele Lab</h2>
+        <p>Touch a chord, then <strong>flick the phone</strong> to strum it. The harder you flick, the louder it plays.</p>
+        <button class="btn primary big" id="startBtn" type="button">Start — enable sound &amp; motion</button>
+        <p class="fine" id="startNote">On iPhone you'll be asked to allow motion access. On a laptop, swipe the strings or press Space.</p>
+      </div>
+    </div>
+
+    <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  </body>
+</html>
