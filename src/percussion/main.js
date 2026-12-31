@@ -67,7 +67,10 @@ keyboard.render(
 
 const detector = new StrumDetector(settings, (velocity, direction) => play(keyboard.heldItems(), velocity, direction));
 motion.onSample = (level, now) => {
-  if (started && settings.mode === 'shake' && !$('settingsDialog').open) detector.push(level, now);
+  if (started && settings.mode === 'shake' && !$('settingsDialog').open) {
+    detector.push(level, now);
+    if (keyboard.counts.has('tambourine')) engine.jingle(level);
+  }
 };
 
 // ---------------------------------------------------------------- controls -------

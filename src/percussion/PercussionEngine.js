@@ -32,23 +32,50 @@ export class PercussionEngine {
     comp.release.value = 0.1;
     this.master.connect(comp).connect(ctx.destination);
     if (ctx.state !== 'running') ctx.resume();
-    for (const { id } of INSTRUMENTS) for (const back of [false, true]) {
-      const list = [];
-      for (let k = 0; k < TAKES; k++) {
-        const data = renderHit(id, ctx.sampleRate, { back, seed: k + 1 });
-        const b = ctx.createBuffer(1, data.length, ctx.sampleRate);
-        b.getChannelData(0).set(data);
-        list.push(b);
-      }
-      this.takes.set(`${id}-${back ? 'up' : 'down'}`, list);
-    }
+    for (const { id } of INSTRUMENTS) for (const back of [false, true]) this._render(id, back, 1);
+    this.grains = Array.from({ length: 6 }, (_, k) => this._buffer('jingle', { seed: k + 1 }));
+    // The extra takes can wait, so Start feels instant.
+    let k = 1;
+    const more = () => {
+      if (++k > TAKES) return;
+      for (const { id } of INSTRUMENTS) for (const back of [false, true]) this._render(id, back, k);
+      setTimeout(more, 60);
+    };
+    setTimeout(more, 200);
+  }
+
+  _buffer(id, opts) {
+    const data = renderHit(id, this.ctx.sampleRate, opts);
+    const b = this.ctx.createBuffer(1, data.length, this.ctx.sampleRate);
+    b.getChannelData(0).set(data);
+    return b;
+  }
+
+  _render(id, back, seed) {
+    const key = `${id}-${back ? 'up' : 'down'}`;
+    if (!this.takes.has(key)) this.takes.set(key, []);
+    this.takes.get(key).push(this._buffer(id, { back, seed }));
+  }
+
+  /** Loose jingles that follow the movement itself. Call for every motion sample while held. */
+  jingle(level) {
+    if (!this.ctx || level < 1.2 || Math.random() > level / 14) return;
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.grains[Math.floor(Math.random() * this.grains.length)];
+    src.playbackRate.value = 0.92 + 0.16 * Math.random();
+    const g = this.ctx.createGain();
+    g.gain.value = Math.min(0.32, 0.05 + level * 0.018) * (0.6 + 0.4 * Math.random());
+    src.connect(g).connect(this.master);
+    src.onended = () => g.disconnect();
+    src.start();
   }
 
   hit(id, velocity = 0.75, direction = 'down') {
     if (!this.ctx) return;
     const ctx = this.ctx;
     const src = ctx.createBufferSource();
-    src.buffer = this.takes.get(`${id}-${direction}`)[this.n++ % TAKES];
+    const list = this.takes.get(`${id}-${direction}`);
+    src.buffer = list[this.n++ % list.length];
     const lp = ctx.createBiquadFilter();
     lp.type = 'lowpass';
     const metal = id === 'tambourine' || id === 'triangle' || id === 'hihat';
